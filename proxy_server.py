@@ -37,7 +37,7 @@ async def kalshi(req: Request):
 
 @app.get("/polymarket/markets")
 async def poly(req: Request):
-    return await _get("https://gamma-api.polymarket.com/markets", dict(req.query_params))
+    return await _get("https://gateway.polymarket.us/v1/markets", dict(req.query_params))
 
 @app.get("/espn/{sport}")
 async def espn(sport: str, req: Request):
@@ -58,3 +58,7 @@ async def crypto():
                 r = await c.get(f"https://api.coinbase.com/v2/prices/{s}-USD/spot")
                 p[s] = float(r.json()["data"]["amount"])
         return {"source": "coinbase", "prices_usd": p, "timestamp": datetime.now(timezone.utc).isoformat()}
+
+@app.get("/polymarket/bbo/{slug}")
+async def poly_bbo(slug: str):
+    return await _get(f"https://gateway.polymarket.us/v1/markets/{slug}/bbo")
