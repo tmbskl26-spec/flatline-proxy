@@ -32,12 +32,28 @@ async def health():
     return {"status": "ok", "execution_mode": os.getenv("EXECUTION_MODE", "paper"), "kalshi_use_demo": os.getenv("KALSHI_USE_DEMO", "true"), "timestamp": datetime.now(timezone.utc).isoformat()}
 
 @app.get("/kalshi/markets")
-async def kalshi(req: Request):
+async def kalshi_markets(req: Request):
     return await _get("https://api.elections.kalshi.com/trade-api/v2/markets", dict(req.query_params))
 
+@app.get("/kalshi/events")
+async def kalshi_events(req: Request):
+    return await _get("https://api.elections.kalshi.com/trade-api/v2/events", dict(req.query_params))
+
 @app.get("/polymarket/markets")
-async def poly(req: Request):
+async def poly_markets(req: Request):
     return await _get("https://gateway.polymarket.us/v1/markets", dict(req.query_params))
+
+@app.get("/polymarket/events")
+async def poly_events(req: Request):
+    return await _get("https://gateway.polymarket.us/v1/events", dict(req.query_params))
+
+@app.get("/polymarket/bbo/{slug}")
+async def poly_bbo(slug: str):
+    return await _get(f"https://gateway.polymarket.us/v1/markets/{slug}/bbo")
+
+@app.get("/polymarket/book/{slug}")
+async def poly_book(slug: str):
+    return await _get(f"https://gateway.polymarket.us/v1/markets/{slug}/book")
 
 @app.get("/espn/{sport}")
 async def espn(sport: str, req: Request):
@@ -48,17 +64,23 @@ async def espn(sport: str, req: Request):
 @app.get("/crypto/spot")
 async def crypto():
     try:
-        d = await _get("https://api.coingecko.com/api/v3/simple/price", {"ids": "bitcoin,ethereum,solana", "vs_currencies": "usd"})
-        p = {"BTC": d["bitcoin"]["usd"], "ETH": d["ethereum"]["usd"], "SOL": d["solana"]["usd"]}
-        return {"source": "coingecko", "prices_usd": p, "timestamp": datetime.now(timezone.utc).isoformat()}
+        d = await _get("https://api.coingecko.com/api/v3/simple/price", {"ids": "bitcoin,ethereum,solana,ripple,dogecoin,sui,avalanche-2,chainlink,cardano", "vs_currencies": "usd", "include_24hr_change": "true"})
+        p = {
+            "BTC": d.get("bitcoin", {}).get("usd"),
+            "ETH": d.get("ethereum", {}).get("usd"),
+            "SOL": d.get("solana", {}).get("usd"),
+            "XRP": d.get("ripple", {}).get("usd"),
+            "DOGE": d.get("dogecoin", {}).get("usd"),
+            "SUI": d.get("sui", {}).get("usd"),
+            "AVAX": d.get("avalanche-2", {}).get("usd"),
+            "LINK": d.get("chainlink", {}).get("usd"),
+            "ADA": d.get("cardano", {}).get("usd"),
+        }
+        return {"source": "coingecko", "prices_usd": {k: v for k, v in p.items() if v is not None}, "timestamp": datetime.now(timezone.utc).isoformat()}
     except Exception:
         p = {}
         async with httpx.AsyncClient(timeout=10.0) as c:
-            for s in ("BTC", "ETH", "SOL"):
+            for s in ("BTC", "ETH", "SOL", "XRP"):
                 r = await c.get(f"https://api.coinbase.com/v2/prices/{s}-USD/spot")
                 p[s] = float(r.json()["data"]["amount"])
         return {"source": "coinbase", "prices_usd": p, "timestamp": datetime.now(timezone.utc).isoformat()}
-
-@app.get("/polymarket/bbo/{slug}")
-async def poly_bbo(slug: str):
-    return await _get(f"https://gateway.polymarket.us/v1/markets/{slug}/bbo")
