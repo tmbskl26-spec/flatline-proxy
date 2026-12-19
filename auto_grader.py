@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
-"""FlatLine Hourly Auto-Grader v2 (exact live schema alignment, paper mode).
+"""FlatLine Hourly Auto-Grader v3 (schema-aligned, ESPN auto-matcher, push alerts).
 
-Fixes every schema mismatch between auto_grader.py, the live EdgeForce Google Sheet
-(1ucTNnGoLF1Hq9AjUv3NVwdviM7EbXjZiqccblLRBrwQ), and Code_v2.gs:
-  - Auto-detects header row per tab (Row 1 for the 3 new tabs; Row 5 / B5:R5 with
-    blank Col A for Bet Ledger).
-  - Exact live column name matching:
-      * SalePoints_Crypto: Target Exit, Stop Loss, Spot Price
-        (+ optional Status, Result, Settled Price, Graded At)
-      * SalePoints_GameDips: Game / Match (+ optional Status, Graded At)
-      * Arb_Snapshots: split Polymarket US Slug + Kalshi Ticker
-        (+ optional Status, Result, Graded At)
-      * Bet Ledger: Date..Notes (17 cols, B:R), Event / Matchup, Selection,
-        Status values Win / Loss / Pending / Push / Void
-  - Surgical A1 batch_update only on changed cells (never touches unrelated rows or formulas).
+Upgrades over auto_grader_v2.py:
+  1. ESPN final-score auto-matcher for `Bet Ledger` (Row 5, B5:R5):
+       - For Pending/Open rows with no Kalshi ticker or Polymarket US slug,
+         matches finished (FINAL) ESPN games conservatively by matchup & date.
+       - Auto-grades moneylines, spreads, and game totals (Win / Loss / Push)
+         with exact numeric guards (never guesses on ambiguous matches).
+       - Explicitly skips player props (tracked under `manual_prop` in JSON summary).
+  2. Filtered push alerts via ALERT_WEBHOOK_URL (Discord / Slack / generic JSON):
+       - Polls live /arbs and /espn/injuries/{sport}.
+       - Sends at most ONE concise alert per run when >=1 qualifying arb clears
+         MIN_NET_ROI_PCT (default 0.5), MIN_DEPTH_USD (default 25.0), and has no
+         active injury KILL_SWITCH risk for either team.
+       - Never logs or leaks ALERT_WEBHOOK_URL. Skips cleanly when unset.
+  3. Full v2 schema alignment across all 4 live tabs:
+       - Bet Ledger (Row 5, B5:R5, blank Col A)
+       - SalePoints_Crypto (A1:Q1)
+       - SalePoints_GameDips (A1:P1)
+       - Arb_Snapshots (A1:R1)
 
 Guardrails:
   - EXECUTION_MODE=paper only.
@@ -30,8 +35,9 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -46,17 +52,29 @@ TARGET_TABS = (
     "Arb_Snapshots",
 )
 SPORTS = ("nba", "nfl", "cbb", "cfb", "nhl", "soccer")
+INJURY_SPORTS = ("nba", "nfl", "nhl")
 POLYMARKET_US_HOST = "gateway.polymarket.us"
-USER_AGENT = "FlatLine-AutoGrader/2.0 (paper-mode; GitHub-Actions)"
+USER_AGENT = "FlatLine-AutoGrader/3.0 (paper-mode; GitHub-Actions)"
 
 OPEN_STATUSES = {"open", "pending", "live", "ungraded", "active", ""}
 PARLAY_PATTERN = re.compile(
     r"(kxmvecrosscategory|\bparlay\b|\bcombo\b|\bsgp\b|multi[- ]?leg|same[- ]?game\s+parlay)",
     re.I,
 )
+PLAYER_PROP_KEYWORD_RE = re.compile(
+    r"\b(player\s*prop|prop|anytime\s*td|touchdown|points|assists|rebounds|shots(?:\s+on\s+goal)?|"
+    r"sog|yards|yds|rushing|passing|receiving|strikeouts|hits|saves|goals|threes|3pt|blocks|steals|"
+    r"pra|pts|reb|ast|1\+\s*point|first\s+basket|double[- ]double)\b",
+    re.I,
+)
+SPREAD_LINE_RE = re.compile(r"([+-]\d+(?:\.\d+)?)\s*$")
+TOTAL_LINE_RE = re.compile(r"^(?:over|under|o|u)\s*(\d+(?:\.\d+)?)\b", re.I)
 
-# Canonical field -> accepted normalized header aliases matching exact live Sheet columns
 FIELD_ALIASES: dict[str, tuple[str, ...]] = {
+    "date": ("date", "timestamp"),
+    "sport": ("sport",),
+    "league": ("league",),
+    "market_type": ("market_type", "type"),
     "status": ("status",),
     "result": ("result",),
     "graded_at": ("graded_at",),
@@ -89,6 +107,10 @@ def normalize_header(value: Any) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(value or "").strip().lower()).strip("_")
 
 
+def normalize_text(value: Any) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9@\s]+", " ", str(value or "").lower())).strip()
+
+
 def safe_float(value: Any) -> float | None:
     if value is None:
         return None
@@ -101,8 +123,17 @@ def safe_float(value: Any) -> float | None:
         return None
 
 
+def parse_iso_date(value: Any) -> date | None:
+    m = re.search(r"(\d{4}-\d{2}-\d{2})", str(value or ""))
+    if not m:
+        return None
+    try:
+        return date.fromisoformat(m.group(1))
+    except ValueError:
+        return None
+
+
 def col_idx_to_a1(index_1based: int) -> str:
-    """Convert 1-based column index to A1 column letters (1 -> A, 2 -> B, 27 -> AA)."""
     letters = []
     n = index_1based
     while n > 0:
@@ -112,13 +143,8 @@ def col_idx_to_a1(index_1based: int) -> str:
 
 
 def detect_header_row(all_values: list[list[Any]], tab_name: str) -> tuple[int, list[str]]:
-    """Return (0-based header row index, normalized headers).
-
-    Handles Row 5 / B5:R5 (blank Col A) on Bet Ledger and Row 1 on the 3 new tabs.
-    """
     if not all_values:
         return 0, []
-
     tab_signals: dict[str, set[str]] = {
         "Bet Ledger": {"date", "event_matchup", "selection", "status"},
         "SalePoints_Crypto": {"timestamp", "symbol", "target_exit", "stop_loss"},
@@ -126,7 +152,6 @@ def detect_header_row(all_values: list[list[Any]], tab_name: str) -> tuple[int, 
         "Arb_Snapshots": {"timestamp", "polymarket_us_slug", "kalshi_ticker"},
     }
     wanted = tab_signals.get(tab_name, {"timestamp", "date", "status"})
-
     best_idx = 0
     best_score = -1
     for idx, row in enumerate(all_values[:15]):
@@ -137,7 +162,6 @@ def detect_header_row(all_values: list[list[Any]], tab_name: str) -> tuple[int, 
             best_idx = idx
             if score >= 3:
                 break
-
     return best_idx, [normalize_header(c) for c in all_values[best_idx]]
 
 
@@ -158,9 +182,6 @@ def get_field(row_map: dict[str, Any], field_key: str) -> Any:
 def is_parlay_row(row_map: dict[str, Any]) -> bool:
     for key in (
         "market_type",
-        "market",
-        "bet_type",
-        "type",
         "selection",
         "event_matchup",
         "ticker_slug",
@@ -171,6 +192,16 @@ def is_parlay_row(row_map: dict[str, Any]) -> bool:
         val = str(get_field(row_map, key) or row_map.get(key, ""))
         if val and PARLAY_PATTERN.search(val):
             return True
+    return False
+
+
+def is_player_prop_row(row_map: dict[str, Any]) -> bool:
+    market_type = str(get_field(row_map, "market_type")).strip().lower()
+    if "prop" in market_type:
+        return True
+    selection = str(get_field(row_map, "selection")).strip()
+    if selection and PLAYER_PROP_KEYWORD_RE.search(selection):
+        return True
     return False
 
 
@@ -229,8 +260,10 @@ def poll_proxy(base_url: str) -> dict[str, Any]:
         "health": None,
         "crypto_spot": None,
         "espn": {},
+        "injuries": {},
         "kalshi_markets": None,
         "polymarket_markets": None,
+        "arbs": None,
         "alerts_check": None,
         "errors": [],
     }
@@ -256,6 +289,10 @@ def poll_proxy(base_url: str) -> dict[str, Any]:
             if err:
                 results["errors"].append(f"/espn/{sport} err={err}")
 
+        for sport in INJURY_SPORTS:
+            st, data, err = fetch_json(client, "GET", f"{base}/espn/injuries/{sport}", retries=1)
+            results["injuries"][sport] = {"status": st, "data": data, "error": err}
+
         st, data, err = fetch_json(client, "GET", f"{base}/kalshi/markets")
         results["kalshi_markets"] = {"status": st, "data": data, "error": err}
         if err or st != 200:
@@ -266,11 +303,16 @@ def poll_proxy(base_url: str) -> dict[str, Any]:
         if err or st != 200:
             results["errors"].append(f"/polymarket/markets status={st} err={err}")
 
+        st, data, err = fetch_json(client, "GET", f"{base}/arbs")
+        results["arbs"] = {"status": st, "data": data, "error": err}
+        if err or st != 200:
+            results["errors"].append(f"/arbs status={st} err={err}")
+
         st, data, err = fetch_json(
             client,
             "POST",
             f"{base}/alerts/check",
-            json_body={"source": "github_actions_hourly_v2", "execution_mode": "paper"},
+            json_body={"source": "github_actions_hourly_v3", "execution_mode": "paper"},
             retries=1,
         )
         results["alerts_check"] = {"status": st, "data": data, "error": err}
@@ -279,7 +321,6 @@ def poll_proxy(base_url: str) -> dict[str, Any]:
 
 
 def extract_crypto_prices(snapshot: dict[str, Any]) -> dict[str, float]:
-    """Parse CoinGecko prices_usd (and fallback prices/top-level shapes)."""
     prices: dict[str, float] = {}
     data = (snapshot.get("crypto_spot") or {}).get("data")
     if isinstance(data, dict):
@@ -342,19 +383,176 @@ def extract_espn_games(espn_map: dict[str, Any]) -> list[dict[str, Any]]:
     return games
 
 
+def parse_espn_competitors(ev: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Return (team_a, team_b) dicts with score and alias set for a finished ESPN event."""
+    comps = ev.get("competitions") or []
+    if not comps or not isinstance(comps, list):
+        return None
+    competitors = (comps[0] or {}).get("competitors") or []
+    if len(competitors) != 2:
+        return None
+
+    parsed = []
+    for c in competitors:
+        score = safe_float(c.get("score"))
+        if score is None:
+            return None
+        team = c.get("team") or {}
+        aliases = set()
+        for key in ("displayName", "shortDisplayName", "name", "location", "abbreviation"):
+            val = normalize_text(team.get(key))
+            if val:
+                aliases.add(val)
+        parsed.append(
+            {
+                "homeAway": str(c.get("homeAway") or "").lower(),
+                "score": score,
+                "abbr": str(team.get("abbreviation") or "").upper(),
+                "display_name": str(team.get("displayName") or ""),
+                "aliases": aliases,
+            }
+        )
+    return parsed[0], parsed[1]
+
+
+def is_espn_game_final(ev: dict[str, Any]) -> bool:
+    status_obj = ev.get("status") or {}
+    type_obj = status_obj.get("type") or {}
+    state = str(ev.get("state") or type_obj.get("state") or "").strip().lower()
+    completed = type_obj.get("completed") is True
+    return completed or state in {"post", "final", "completed"}
+
+
+def _alias_matches(phrase: str, aliases: set[str]) -> bool:
+    p = normalize_text(phrase)
+    if not p:
+        return False
+    p_padded = f" {p} "
+    for a in aliases:
+        if not a:
+            continue
+        if len(a) <= 4:
+            if f" {a} " in p_padded:
+                return True
+        elif a in p or p in a:
+            return True
+    return False
+
+
+def match_espn_final_game(
+    event_matchup: str,
+    row_date_str: str,
+    espn_games: list[dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
+    """Conservatively match a Bet Ledger matchup + optional date to ONE final ESPN game."""
+    matchup_norm = normalize_text(event_matchup)
+    if not matchup_norm:
+        return None
+    row_d = parse_iso_date(row_date_str)
+    candidates: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
+
+    for ev in espn_games:
+        if not is_espn_game_final(ev):
+            continue
+        ev_d = parse_iso_date(ev.get("date"))
+        if row_d is not None and ev_d is not None and abs((ev_d - row_d).days) > 1:
+            continue
+
+        parsed = parse_espn_competitors(ev)
+        if not parsed:
+            continue
+        t1, t2 = parsed
+
+        short_norm = normalize_text(ev.get("shortName"))
+        name_norm = normalize_text(ev.get("name"))
+
+        exact_match = matchup_norm == short_norm or matchup_norm == name_norm
+        both_teams = _alias_matches(matchup_norm, t1["aliases"]) and _alias_matches(
+            matchup_norm, t2["aliases"]
+        )
+        if exact_match or both_teams:
+            candidates.append((ev, t1, t2))
+
+    # Never guess on ambiguous multiple matches
+    if len(candidates) != 1:
+        return None
+    return candidates[0]
+
+
+def grade_espn_selection(
+    selection: str,
+    market_type: str,
+    t1: dict[str, Any],
+    t2: dict[str, Any],
+) -> tuple[str | None, str | None]:
+    """Grade straight moneyline, spread, or game total against final scores.
+
+    Returns (status_label, reason) where status_label is 'Win' | 'Loss' | 'Push' | None.
+    """
+    sel = selection.strip()
+    if not sel:
+        return None, "empty_selection"
+    sel_clean = re.sub(r"\s*\([^)]*\)\s*$", "", sel).strip()
+    mt = market_type.strip().lower()
+
+    # 1. Total (Over / Under X.5)
+    m_tot = TOTAL_LINE_RE.match(sel_clean)
+    if m_tot:
+        direction = sel_clean[0].lower()
+        line = float(m_tot.group(1))
+        total_pts = t1["score"] + t2["score"]
+        if total_pts == line:
+            return "Push", f"total={total_pts} line={line}"
+        if direction == "o":
+            return ("Win" if total_pts > line else "Loss"), f"over total={total_pts} vs {line}"
+        return ("Win" if total_pts < line else "Loss"), f"under total={total_pts} vs {line}"
+
+    # 2. Spread (Team Name +/-X.5)
+    m_spr = SPREAD_LINE_RE.search(sel_clean)
+    if m_spr:
+        spread_val = float(m_spr.group(1))
+        team_part = sel_clean[: m_spr.start()].strip()
+        m1 = _alias_matches(team_part, t1["aliases"])
+        m2 = _alias_matches(team_part, t2["aliases"])
+        if m1 == m2:
+            return None, "ambiguous_spread_team"
+        picked, opp = (t1, t2) if m1 else (t2, t1)
+        adj = picked["score"] + spread_val
+        if adj == opp["score"]:
+            return "Push", f"spread {picked['abbr']} {picked['score']}{spread_val:+} == {opp['score']}"
+        return (
+            "Win" if adj > opp["score"] else "Loss",
+            f"spread {picked['abbr']} {picked['score']}{spread_val:+} vs {opp['score']}",
+        )
+
+    # 3. Moneyline (Team Name [ML | Moneyline])
+    team_part = re.sub(r"\b(moneyline|ml)\b", "", sel_clean, flags=re.I).strip()
+    if team_part and ("moneyline" in sel_clean.lower() or "ml" in sel_clean.lower() or "straight" in mt or "ml" in mt):
+        m1 = _alias_matches(team_part, t1["aliases"])
+        m2 = _alias_matches(team_part, t2["aliases"])
+        if m1 == m2:
+            return None, "ambiguous_ml_team"
+        picked, opp = (t1, t2) if m1 else (t2, t1)
+        if picked["score"] == opp["score"]:
+            return "Push", f"ml tie {picked['score']}-{opp['score']}"
+        return (
+            "Win" if picked["score"] > opp["score"] else "Loss",
+            f"ml {picked['abbr']} {picked['score']}-{opp['score']}",
+        )
+
+    return None, "unsupported_selection_format"
+
+
 def evaluate_crypto_row(
     row_map: dict[str, Any], crypto_prices: dict[str, float]
 ) -> dict[str, Any]:
-    """Match SalePoints_Crypto live headers: Symbol, Spot Price, Target Exit, Stop Loss."""
     sym = str(get_field(row_map, "symbol")).upper().replace("-USD", "").replace("USDT", "").strip()
     spot = crypto_prices.get(sym)
     if spot is None:
         return {}
-
     target = safe_float(get_field(row_map, "target_exit"))
     stop = safe_float(get_field(row_map, "stop_loss"))
     updates: dict[str, Any] = {"current_price": round(spot, 6)}
-
     if target is not None and spot >= target:
         updates["status"] = "Hit Target"
         updates["result"] = "WIN"
@@ -371,20 +569,13 @@ def evaluate_crypto_row(
 def evaluate_gamedip_row(
     row_map: dict[str, Any], espn_games: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    """Match SalePoints_GameDips live header: Game / Match."""
     query = str(get_field(row_map, "game_match")).strip().lower()
     if not query:
         return {}
     for ev in espn_games:
         name = str(ev.get("name") or ev.get("shortName") or ev.get("title") or "").lower()
-        if name and (query in name or name in query):
-            state = str(
-                ev.get("state")
-                or ((ev.get("status") or {}).get("type") or {}).get("state")
-                or ""
-            ).lower()
-            if state in {"post", "final", "completed"}:
-                return {"status": "Final", "graded_at": utc_now_iso()}
+        if name and (query in name or name in query) and is_espn_game_final(ev):
+            return {"status": "Final", "graded_at": utc_now_iso()}
     return {}
 
 
@@ -393,30 +584,21 @@ def evaluate_arb_snapshot_row(
     kalshi_lookup: dict[str, dict[str, Any]],
     poly_lookup: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    """Match Arb_Snapshots split headers: Polymarket US Slug + Kalshi Ticker."""
     pm_slug = str(get_field(row_map, "pm_slug")).strip().lower()
     k_ticker = str(get_field(row_map, "kalshi_ticker")).strip().lower()
     if not pm_slug and not k_ticker:
         return {}
-
     pm_mkt = poly_lookup.get(pm_slug) if pm_slug else None
     k_mkt = kalshi_lookup.get(k_ticker) if k_ticker else None
-
     settled_states = {"settled", "finalized", "resolved", "closed"}
-    pm_state = str((pm_mkt or {}).get("status") or (pm_mkt or {}).get("state") or "").lower()
-    k_state = str((k_mkt or {}).get("status") or (k_mkt or {}).get("state") or "").lower()
-
-    pm_done = pm_state in settled_states
-    k_done = k_state in settled_states
-
+    pm_done = str((pm_mkt or {}).get("status") or (pm_mkt or {}).get("state") or "").lower() in settled_states
+    k_done = str((k_mkt or {}).get("status") or (k_mkt or {}).get("state") or "").lower() in settled_states
     if pm_done or k_done:
         outcomes = []
         if pm_done:
-            pm_out = str((pm_mkt or {}).get("result") or (pm_mkt or {}).get("outcome") or "").upper()
-            outcomes.append(f"PM:{pm_out or 'CLOSED'}")
+            outcomes.append(f"PM:{str((pm_mkt or {}).get('result') or (pm_mkt or {}).get('outcome') or 'CLOSED').upper()}")
         if k_done:
-            k_out = str((k_mkt or {}).get("result") or (k_mkt or {}).get("outcome") or "").upper()
-            outcomes.append(f"K:{k_out or 'CLOSED'}")
+            outcomes.append(f"K:{str((k_mkt or {}).get('result') or (k_mkt or {}).get('outcome') or 'CLOSED').upper()}")
         return {
             "status": "Settled" if (pm_done and k_done) else "Partial",
             "result": " / ".join(outcomes),
@@ -430,15 +612,17 @@ def evaluate_bet_ledger_row(
     kalshi_lookup: dict[str, dict[str, Any]],
     poly_lookup: dict[str, dict[str, Any]],
     espn_games: list[dict[str, Any]],
-) -> dict[str, Any]:
-    """Match live Bet Ledger (B5:R5): Event / Matchup, Selection, Status=Win/Loss/Pending."""
+) -> tuple[dict[str, Any], str]:
+    """Return (updates_dict, classification) for a pending Bet Ledger row."""
     venue = str(get_field(row_map, "venue")).strip().lower()
     event_txt = str(get_field(row_map, "event_matchup")).strip()
     selection_txt = str(get_field(row_map, "selection")).strip()
+    market_type = str(get_field(row_map, "market_type")).strip()
+    date_txt = str(get_field(row_map, "date")).strip()
     if not event_txt and not selection_txt:
-        return {}
+        return {}, "empty"
 
-    # Check direct ticker/slug match if a ticker appears in Event / Matchup or Selection
+    # 1. Direct Kalshi / Polymarket US ticker/slug settlement check
     tokens = re.findall(r"[A-Za-z0-9\-_]{8,}", f"{event_txt} {selection_txt}")
     for tok in tokens:
         low = tok.lower()
@@ -460,22 +644,26 @@ def evaluate_bet_ledger_row(
                     mapped = "Win"
                 else:
                     mapped = "Loss"
-                return {"status": mapped, "result": outcome.upper(), "graded_at": utc_now_iso()}
+                return (
+                    {"status": mapped, "result": outcome.upper(), "graded_at": utc_now_iso()},
+                    "market_settled",
+                )
 
-    # Non-destructive status visibility check for ESPN-tracked matchups (never guesses prop hits)
-    query = event_txt.lower()
-    for ev in espn_games:
-        name = str(ev.get("name") or ev.get("shortName") or ev.get("title") or "").lower()
-        if query and name and (query in name or name in query):
-            state = str(
-                ev.get("state")
-                or ((ev.get("status") or {}).get("type") or {}).get("state")
-                or ""
-            ).lower()
-            if state in {"post", "final", "completed"}:
-                # Leave Win/Loss to box-score verification; stamp optional Graded At if column exists
-                return {"graded_at": utc_now_iso()}
-    return {}
+    # 2. Explicitly skip player props (never auto-overwrite Win/Loss!)
+    if is_player_prop_row(row_map):
+        return {}, "manual_prop"
+
+    # 3. ESPN final-score auto-matcher for moneylines, spreads, and game totals
+    matched = match_espn_final_game(event_txt, date_txt, espn_games)
+    if not matched:
+        return {}, "unmatched_or_open"
+
+    _ev, t1, t2 = matched
+    label, reason = grade_espn_selection(selection_txt, market_type, t1, t2)
+    if not label:
+        return {}, f"espn_skip:{reason}"
+
+    return {"status": label, "graded_at": utc_now_iso()}, f"espn_{label.lower()}"
 
 
 def build_sheet_updates(
@@ -483,7 +671,6 @@ def build_sheet_updates(
     all_values: list[list[Any]],
     snapshot: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Compute surgical A1 cell updates using auto-detected header row & exact live aliases."""
     header_idx, norm_headers = detect_header_row(all_values, tab_name)
     data_rows = all_values[header_idx + 1 :]
     col_map = {h: idx + 1 for idx, h in enumerate(norm_headers) if h}
@@ -494,15 +681,15 @@ def build_sheet_updates(
     espn_games = extract_espn_games(snapshot.get("espn") or {})
 
     batch_cells: list[dict[str, Any]] = []
-    stats = {
+    manual_props: list[str] = []
+    stats: dict[str, Any] = {
         "header_row_1based": header_idx + 1,
         "columns_detected": len([h for h in norm_headers if h]),
-        "has_status_col": resolve_col(col_map, "status") is not None,
-        "has_result_col": resolve_col(col_map, "result") is not None,
-        "has_graded_at_col": resolve_col(col_map, "graded_at") is not None,
         "rows_scanned": len(data_rows),
         "open_rows": 0,
         "skipped_parlays": 0,
+        "manual_prop": 0,
+        "manual_prop_items": manual_props,
         "rows_updated": 0,
         "cell_updates": 0,
     }
@@ -510,7 +697,7 @@ def build_sheet_updates(
     for offset, row in enumerate(data_rows):
         if not any(str(c).strip() for c in row):
             continue
-        sheet_row_num = header_idx + 2 + offset  # 1-based row number in Google Sheets
+        sheet_row_num = header_idx + 2 + offset
         row_map = {
             norm_headers[i]: (row[i] if i < len(row) else "")
             for i in range(len(norm_headers))
@@ -533,7 +720,12 @@ def build_sheet_updates(
         elif tab_name == "Arb_Snapshots":
             updates = evaluate_arb_snapshot_row(row_map, kalshi_lookup, poly_lookup)
         else:
-            updates = evaluate_bet_ledger_row(row_map, kalshi_lookup, poly_lookup, espn_games)
+            updates, kind = evaluate_bet_ledger_row(row_map, kalshi_lookup, poly_lookup, espn_games)
+            if kind == "manual_prop":
+                stats["manual_prop"] += 1
+                manual_props.append(
+                    f"R{sheet_row_num}: {get_field(row_map, 'event_matchup')} — {get_field(row_map, 'selection')}"
+                )
 
         if not updates:
             continue
@@ -550,6 +742,144 @@ def build_sheet_updates(
             stats["rows_updated"] += 1
 
     return batch_cells, stats
+
+
+def extract_kill_switch_teams(injuries_map: dict[str, Any]) -> set[str]:
+    """Collect normalized team names with active injury KILL_SWITCH flags."""
+    flagged: set[str] = set()
+    for info in injuries_map.values():
+        data = (info or {}).get("data")
+        if not isinstance(data, dict):
+            continue
+        for ks in data.get("kill_switches") or []:
+            if not isinstance(ks, dict):
+                continue
+            flag = str(ks.get("flag") or "").upper()
+            if "KILL_SWITCH" in flag:
+                team_norm = normalize_text(ks.get("team"))
+                if team_norm:
+                    flagged.add(team_norm)
+    return flagged
+
+
+def filter_alertable_arbs(
+    snapshot: dict[str, Any],
+    *,
+    min_net_roi_pct: float,
+    min_depth_usd: float,
+) -> list[dict[str, Any]]:
+    """Return qualifying live arbs clearing ROI, depth, parlay, and injury kill-switch filters."""
+    arbs_data = (snapshot.get("arbs") or {}).get("data") or {}
+    raw_arbs = arbs_data.get("arbs") if isinstance(arbs_data, dict) else []
+    if not isinstance(raw_arbs, list):
+        return []
+
+    kill_teams = extract_kill_switch_teams(snapshot.get("injuries") or {})
+    qualifying: list[dict[str, Any]] = []
+
+    for arb in raw_arbs:
+        if not isinstance(arb, dict):
+            continue
+        blob = " ".join(
+            str(arb.get(k) or "")
+            for k in ("event_title", "kalshi_title", "polymarket_slug", "kalshi_ticker", "market_kind")
+        )
+        if PARLAY_PATTERN.search(blob):
+            continue
+
+        roi = safe_float(arb.get("net_roi_pct"))
+        if roi is None or roi < min_net_roi_pct:
+            continue
+
+        max_fill = safe_float(arb.get("max_fillable_stake_usd"))
+        leg_depths: list[float] = []
+        legs = arb.get("legs") or {}
+        if isinstance(legs, dict):
+            for leg in legs.values():
+                if isinstance(leg, dict):
+                    d = safe_float(leg.get("total_book_depth_usd"))
+                    if d is not None:
+                        leg_depths.append(d)
+        effective_depth = max_fill if max_fill is not None else (min(leg_depths) if leg_depths else 0.0)
+        if effective_depth < min_depth_usd:
+            continue
+
+        title_norm = normalize_text(blob)
+        if any(team in title_norm for team in kill_teams):
+            continue
+
+        qualifying.append(
+            {
+                "event_title": str(arb.get("event_title") or arb.get("kalshi_title") or "Arb"),
+                "kalshi_ticker": str(arb.get("kalshi_ticker") or ""),
+                "polymarket_slug": str(arb.get("polymarket_slug") or ""),
+                "net_roi_pct": round(roi, 2),
+                "depth_usd": round(effective_depth, 2),
+                "bet_first": str(arb.get("bet_first") or ""),
+            }
+        )
+    return qualifying
+
+
+def build_webhook_payload(webhook_url: str, message: str, arbs: list[dict[str, Any]], run_at: str) -> tuple[str, dict[str, Any]]:
+    host = (urlparse(webhook_url).hostname or "").lower()
+    if "discord.com" in host or "discordapp.com" in host:
+        return "discord", {"content": message}
+    if "hooks.slack.com" in host:
+        return "slack", {"text": message}
+    return "generic", {
+        "text": message,
+        "content": message,
+        "run_at": run_at,
+        "qualifying_arbs": arbs,
+    }
+
+
+def format_arb_alert_message(arbs: list[dict[str, Any]], run_at: str) -> str:
+    top = arbs[:3]
+    lines = [f"FlatLine Alert ({run_at}) — {len(arbs)} qualifying arb(s) [paper mode]:"]
+    for a in top:
+        lines.append(
+            f"• {a['event_title'][:65]} | ROI {a['net_roi_pct']}% | Depth ${a['depth_usd']} | First: {a['bet_first'] or 'n/a'}"
+        )
+    if len(arbs) > 3:
+        lines.append(f"• +{len(arbs) - 3} more qualifying arb(s)")
+    return "\n".join(lines)
+
+
+def send_alert_if_qualified(
+    webhook_url: str,
+    qualifying_arbs: list[dict[str, Any]],
+    run_at: str,
+    *,
+    dry_run: bool,
+) -> dict[str, Any]:
+    """Send at most one concise alert per run. Never logs or returns the webhook URL."""
+    if not qualifying_arbs:
+        return {"sent": False, "reason": "no_qualifying_arbs", "qualifying_count": 0}
+    if not webhook_url:
+        return {"sent": False, "reason": "alert_webhook_unset", "qualifying_count": len(qualifying_arbs)}
+
+    message = format_arb_alert_message(qualifying_arbs, run_at)
+    fmt, payload = build_webhook_payload(webhook_url, message, qualifying_arbs, run_at)
+    if dry_run:
+        return {
+            "sent": False,
+            "reason": "dry_run",
+            "format": fmt,
+            "qualifying_count": len(qualifying_arbs),
+            "message_preview": message[:240],
+        }
+
+    with httpx.Client(timeout=15.0, headers={"User-Agent": USER_AGENT}) as client:
+        st, _data, err = fetch_json(client, "POST", webhook_url, json_body=payload, retries=1)
+        return {
+            "sent": err is None and 200 <= st < 300,
+            "format": fmt,
+            "status_code": st,
+            "error": err,
+            "qualifying_count": len(qualifying_arbs),
+        }
 
 
 def sync_google_sheets(
@@ -589,23 +919,23 @@ def sync_google_sheets(
     return {"mode": "service_account", "gsheet_id": gsheet_id, "tabs": tab_reports}
 
 
-def post_webhook(url: str, payload: dict[str, Any]) -> dict[str, Any]:
-    with httpx.Client(timeout=15.0, headers={"User-Agent": USER_AGENT}) as client:
-        st, data, err = fetch_json(client, "POST", url, json_body=payload, retries=1)
-        return {"status": st, "error": err, "response_preview": str(data)[:200]}
-
-
-def summarize_endpoint_counts(snapshot: dict[str, Any]) -> dict[str, Any]:
+def summarize_endpoint_counts(snapshot: dict[str, Any], qualifying_arbs: list[dict[str, Any]]) -> dict[str, Any]:
+    arbs_data = (snapshot.get("arbs") or {}).get("data") or {}
+    raw_arbs = arbs_data.get("arbs") if isinstance(arbs_data, dict) and isinstance(arbs_data.get("arbs"), list) else []
+    kill_teams = extract_kill_switch_teams(snapshot.get("injuries") or {})
     return {
         "health_status": (snapshot.get("health") or {}).get("status"),
         "crypto_symbols_live": sorted(extract_crypto_prices(snapshot).keys()),
         "espn_games_seen": len(extract_espn_games(snapshot.get("espn") or {})),
+        "injury_kill_switch_teams_count": len(kill_teams),
         "kalshi_markets_seen": len(
             extract_market_lookup((snapshot.get("kalshi_markets") or {}).get("data"))
         ),
         "polymarket_markets_seen": len(
             extract_market_lookup((snapshot.get("polymarket_markets") or {}).get("data"))
         ),
+        "arbs_seen": len(raw_arbs),
+        "arbs_qualifying_for_alert": len(qualifying_arbs),
         "alerts_check_status": (snapshot.get("alerts_check") or {}).get("status"),
         "endpoint_errors": snapshot.get("errors", []),
     }
@@ -618,16 +948,33 @@ def main() -> int:
     sa_json = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
     sheet_webhook_url = os.getenv("GSHEET_WEBHOOK_URL", "").strip()
     alert_webhook_url = os.getenv("ALERT_WEBHOOK_URL", "").strip()
+    min_net_roi_pct = safe_float(os.getenv("MIN_NET_ROI_PCT"))
+    if min_net_roi_pct is None:
+        min_net_roi_pct = 0.5
+    min_depth_usd = safe_float(os.getenv("MIN_DEPTH_USD"))
+    if min_depth_usd is None:
+        min_depth_usd = 25.0
     dry_run = os.getenv("DRY_RUN", "false").strip().lower() in {"1", "true", "yes"}
 
     snapshot = poll_proxy(proxy_base_url)
+    run_at = utc_now_iso()
+    qualifying_arbs = filter_alertable_arbs(
+        snapshot, min_net_roi_pct=min_net_roi_pct, min_depth_usd=min_depth_usd
+    )
+
     summary: dict[str, Any] = {
-        "version": "v2",
-        "run_at": utc_now_iso(),
+        "version": "v3",
+        "run_at": run_at,
         "guardrails": guardrails,
-        "proxy_summary": summarize_endpoint_counts(snapshot),
+        "alert_thresholds": {
+            "min_net_roi_pct": min_net_roi_pct,
+            "min_depth_usd": min_depth_usd,
+        },
+        "proxy_summary": summarize_endpoint_counts(snapshot, qualifying_arbs),
         "sheets_sync": None,
-        "alert_delivery": None,
+        "alert_delivery": send_alert_if_qualified(
+            alert_webhook_url, qualifying_arbs, run_at, dry_run=dry_run
+        ),
     }
 
     if sa_json:
@@ -641,19 +988,21 @@ def main() -> int:
                 "error": f"{type(exc).__name__}: {exc}",
             }
     elif sheet_webhook_url and not dry_run:
-        summary["sheets_sync"] = {
-            "mode": "webhook",
-            "result": post_webhook(
+        with httpx.Client(timeout=15.0, headers={"User-Agent": USER_AGENT}) as client:
+            st, _data, err = fetch_json(
+                client,
+                "POST",
                 sheet_webhook_url,
-                {
+                json_body={
                     "type": "hourly_auto_grade",
                     "execution_mode": "paper",
-                    "timestamp": summary["run_at"],
+                    "timestamp": run_at,
                     "proxy_summary": summary["proxy_summary"],
                     "tabs": list(TARGET_TABS),
                 },
-            ),
-        }
+                retries=1,
+            )
+            summary["sheets_sync"] = {"mode": "webhook", "status_code": st, "error": err}
     else:
         summary["sheets_sync"] = {
             "mode": "dry_run",
@@ -665,20 +1014,6 @@ def main() -> int:
             "target_tabs": list(TARGET_TABS),
             "gsheet_id": gsheet_id,
         }
-
-    total_updated = sum(
-        int(tab_info.get("rows_updated") or 0)
-        for tab_info in ((summary.get("sheets_sync") or {}).get("tabs") or {}).values()
-        if isinstance(tab_info, dict)
-    )
-    if alert_webhook_url and not dry_run and (total_updated > 0 or snapshot.get("errors")):
-        msg = (
-            f"FlatLine Hourly Grader v2 ({summary['run_at']}): "
-            f"{total_updated} row(s) updated; {len(snapshot.get('errors', []))} endpoint error(s)."
-        )
-        summary["alert_delivery"] = post_webhook(
-            alert_webhook_url, {"content": msg, "text": msg, "summary": summary["proxy_summary"]}
-        )
 
     print(json.dumps(summary, indent=2))
     return 0
