@@ -1,5 +1,5 @@
 """
-FlatLine Pro — $0 Backend Upgrade Router v3 (proxy_upgrades_v3.py)
+FlatLine Pro — $0 Backend Upgrade Router v4 (proxy_upgrades_v4.py)
 Drop-in FastAPI APIRouter for tmbskl26-spec/flatline-proxy.
 
 Compliance & Guardrails:
@@ -572,6 +572,10 @@ def _is_futures_market(ident: str, title: str) -> bool:
     return any(k in s for k in ("-wins-", "champion", "champ", "mvp", "playoff", "division", "super bowl", "finals"))
 
 
+_ARBS_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+_ARBS_CACHE_TTL_SECONDS = 20.0
+
+
 @router.get("/arbs")
 async def scan_arbs(
     category: Literal["all", "sports", "crypto", "finance"] = Query("all"),
@@ -594,6 +598,15 @@ async def scan_arbs(
         /v1/markets) and buckets client-side by category (since PM US ignores ?category=).
       - Matches strictly within the same category and deduplicates by ticker/slug.
     """
+    cache_key = (category, limit_per_series, pm_event_limit, round(float(stake_usd), 2), round(float(min_net_roi_pct), 2))
+    now_ts = time.monotonic()
+    cached_entry = _ARBS_CACHE.get(cache_key)
+    if cached_entry and (now_ts - cached_entry[0]) < _ARBS_CACHE_TTL_SECONDS:
+        hit = dict(cached_entry[1])
+        hit["cached"] = True
+        hit["cache_age_seconds"] = round(now_ts - cached_entry[0], 2)
+        return hit
+
     target_cats = ["sports", "crypto", "finance"] if category == "all" else [category]
     pm_by_cat: dict[str, dict[str, dict[str, Any]]] = {c: {} for c in target_cats}
     ka_by_cat: dict[str, dict[str, dict[str, Any]]] = {c: {} for c in target_cats}
@@ -610,21 +623,35 @@ async def scan_arbs(
             params={"active": "true", "closed": "false", "orderBy": "volume", "limit": 200},
         )
 
-        # 2) Kalshi v2: fetch open events with nested markets per series_ticker (throttled to avoid 429)
-        ka_sem = asyncio.Semaphore(4)
+        # 2) Kalshi v2: throttled fetch (Semaphore(2) + 0.18s spacing + 429 retry/backoff)
+        ka_sem = asyncio.Semaphore(2)
         ka_series_meta = [(cat, st) for cat in target_cats for st in KALSHI_SERIES_BY_CATEGORY[cat]]
 
         async def _fetch_ka_series(st: str) -> Any:
+            params = {
+                "status": "open",
+                "with_nested_markets": "true",
+                "series_ticker": st,
+                "limit": limit_per_series,
+            }
+            url = f"{KALSHI_PROD_READ_BASE}/events"
+            backoffs = (0.6, 1.2)
             async with ka_sem:
-                return await client.get(
-                    f"{KALSHI_PROD_READ_BASE}/events",
-                    params={
-                        "status": "open",
-                        "with_nested_markets": "true",
-                        "series_ticker": st,
-                        "limit": limit_per_series,
-                    },
-                )
+                await asyncio.sleep(0.18)
+                resp = await client.get(url, params=params)
+                for delay in backoffs:
+                    if resp.status_code != 429:
+                        break
+                    retry_after = resp.headers.get("Retry-After")
+                    wait_s = delay
+                    if retry_after:
+                        try:
+                            wait_s = max(0.2, min(float(retry_after), 5.0))
+                        except ValueError:
+                            pass
+                    await asyncio.sleep(wait_s)
+                    resp = await client.get(url, params=params)
+                return resp
 
         all_res = await asyncio.gather(
             pm_ev_task,
@@ -825,11 +852,13 @@ async def scan_arbs(
         }
         for cat in target_cats
     }
-    return {
+    payload = {
         "execution_mode": EXECUTION_MODE,
         "kalshi_use_demo": KALSHI_USE_DEMO,
         "category": category,
         "compliance": "US single-market only (Polymarket US + Kalshi v2; no parlays/combos)",
+        "cached": False,
+        "cache_age_seconds": 0.0,
         "scanned": {
             "polymarket_us": sum(len(v) for v in pm_by_cat.values()),
             "kalshi": sum(len(v) for v in ka_by_cat.values()),
@@ -840,6 +869,8 @@ async def scan_arbs(
         "errors": errors,
         "timestamp": int(time.time()),
     }
+    _ARBS_CACHE[cache_key] = (time.monotonic(), payload)
+    return payload
 
 
 # ---------------------------------------------------------------------------
