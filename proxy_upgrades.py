@@ -1,5 +1,5 @@
 """
-FlatLine Pro — $0 Backend Upgrade Router v2 (proxy_upgrades_v2.py)
+FlatLine Pro — $0 Backend Upgrade Router v3 (proxy_upgrades_v3.py)
 Drop-in FastAPI APIRouter for tmbskl26-spec/flatline-proxy.
 
 Compliance & Guardrails:
@@ -492,8 +492,14 @@ async def book_check_post(req: BookCheckRequest) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# UPGRADE 2: Enhanced /arbs — Cross-Venue Matcher + Fill-Risk Leg Ordering
+# UPGRADE 2: Enhanced /arbs — Multi-Category Matcher + Fill-Risk Leg Ordering
 # ---------------------------------------------------------------------------
+
+KALSHI_SERIES_BY_CATEGORY: dict[str, list[str]] = {
+    "sports": ["KXNBAGAME", "KXNFLGAME", "KXNCAAMBGAME", "KXNHLGAME"],
+    "crypto": ["KXBTC15M", "KXBTC", "KXBTCD", "KXETH", "KXETHD", "KXSOL", "KXSOLD", "KXXRP", "KXDOGE"],
+    "finance": ["KXINX", "KXNASDAQ100", "KXFED", "KXCPI"],
+}
 
 _STOPWORDS = {
     "will", "who", "the", "to", "win", "wins", "beat", "in", "on", "of", "a", "an", "for",
@@ -502,6 +508,19 @@ _STOPWORDS = {
     "2026", "2027", "market", "event", "yes", "no", "over", "under", "more", "than",
     "total", "score", "scored", "points", "goals",
 }
+
+_FINANCE_KEYWORDS = re.compile(
+    r"(s&p|sp500|nasdaq|dow jones|fed |fomc|interest rate|inflation|cpi|gdp|payroll|stock|tariff|recession|treasury|earnings)",
+    re.IGNORECASE,
+)
+_CRYPTO_KEYWORDS = re.compile(
+    r"(bitcoin|btc|ethereum|eth|solana|sol|xrp|ripple|dogecoin|doge|crypto|coinbase|microstrategy)",
+    re.IGNORECASE,
+)
+_SPORTS_KEYWORDS = re.compile(
+    r"(nba|nfl|cbb|ncaab|ncaaf|cfb|nhl|mlb|ufc|atp|wta|epl|mls|ucl|lakers|celtics|chiefs|bills|eagles|vs\.? )",
+    re.IGNORECASE,
+)
 
 
 def _tokenize_title(title: str) -> set[str]:
@@ -515,46 +534,140 @@ def _jaccard(a: set[str], b: set[str]) -> float:
     return len(a & b) / len(a | b)
 
 
+def _classify_pm_category(raw_cat: str, slug: str, title: str) -> Optional[str]:
+    cat = (raw_cat or "").strip().lower()
+    if cat in {"crypto", "cryptocurrency"}:
+        return "crypto"
+    if cat in {"finance", "financials", "macro", "economics", "business", "stocks", "companies"}:
+        return "finance"
+    if cat == "sports":
+        return "sports"
+    hay = f"{slug} {title}"
+    if _CRYPTO_KEYWORDS.search(hay):
+        return "crypto"
+    if _FINANCE_KEYWORDS.search(hay):
+        return "finance"
+    if _SPORTS_KEYWORDS.search(hay):
+        return "sports"
+    return None
+
+
+def _detect_sports_league(ident: str, title: str) -> Optional[str]:
+    s = f"{ident} {title}".lower()
+    if "kxnbagame" in s or "-nba-" in s or " nba " in s:
+        return "nba"
+    if "kxnflgame" in s or "-nfl-" in s or " nfl " in s:
+        return "nfl"
+    if "kxncaambgame" in s or "-cbb-" in s or "-ncaamb-" in s or "college basketball" in s:
+        return "cbb"
+    if "kxnhlgame" in s or "-nhl-" in s or " nhl " in s:
+        return "nhl"
+    if "kxmlb" in s or "-mlb-" in s or " mlb " in s:
+        return "mlb"
+    return None
+
+
+def _is_futures_market(ident: str, title: str) -> bool:
+    s = f"{ident} {title}".lower()
+    return any(k in s for k in ("-wins-", "champion", "champ", "mvp", "playoff", "division", "super bowl", "finals"))
+
+
 @router.get("/arbs")
 async def scan_arbs(
-    limit: int = Query(100, ge=10, le=200),
+    category: Literal["all", "sports", "crypto", "finance"] = Query("all"),
+    limit_per_series: int = Query(25, ge=5, le=100),
+    pm_event_limit: int = Query(200, ge=25, le=300),
     stake_usd: float = Query(100.0, gt=0),
     min_net_roi_pct: float = Query(-2.0),
-    min_match_score: float = Query(0.40, ge=0.2, le=1.0),
-    max_book_checks: int = Query(8, ge=1, le=20),
+    min_match_score: float = Query(0.38, ge=0.2, le=1.0),
+    max_book_checks: int = Query(10, ge=1, le=20),
 ) -> dict[str, Any]:
     """
-    Scan Polymarket US + Kalshi v2 open single markets (strictly NO parlays/combos),
-    match overlapping events, walk order books for top candidates, and attach
-    liquidity_score, fill_risk_score (1-10), and bet_first leg recommendation.
+    Targeted multi-category cross-venue scanner across US Sports, Crypto, and
+    Finance/Stocks on Polymarket US + Kalshi v2 (strictly NO parlays/combos).
 
-    v2 Fixes:
-      - Passes `mve_filter="exclude"` to Kalshi v2 /markets so KXMVECROSSCATEGORY
-        combo/parlay markets do not crowd out open single markets.
-      - Passes `closed="false"` and `orderBy="volume"` to Polymarket US /markets
-        so active open markets are fetched instead of stale closed 2025 markets.
-      - Always reads public prod market data from api.elections.kalshi.com/trade-api/v2
-        (demo flag applies only to order execution, never read-only scanning).
+    v3 Upgrades:
+      - Fetches Kalshi v2 /events?status=open&with_nested_markets=true by live
+        series_ticker buckets (KXNBAGAME, KXNFLGAME, KXNCAAMBGAME, KXNHLGAME,
+        KXBTC15M/KXBTC/KXBTCD/KXETH/KXETHD/KXSOL/KXXRP/KXDOGE, KXINX/KXNASDAQ100/KXFED/KXCPI).
+      - Fetches Polymarket US /v1/events?active=true&closed=false (plus top active
+        /v1/markets) and buckets client-side by category (since PM US ignores ?category=).
+      - Matches strictly within the same category and deduplicates by ticker/slug.
     """
-    pm_markets: list[dict[str, Any]] = []
-    ka_markets: list[dict[str, Any]] = []
+    target_cats = ["sports", "crypto", "finance"] if category == "all" else [category]
+    pm_by_cat: dict[str, dict[str, dict[str, Any]]] = {c: {} for c in target_cats}
+    ka_by_cat: dict[str, dict[str, dict[str, Any]]] = {c: {} for c in target_cats}
     errors: dict[str, str] = {}
 
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        pm_task = client.get(
+        # 1) Polymarket US: fetch open events (with nested markets) + high-volume open markets
+        pm_ev_task = client.get(
+            f"{POLYMARKET_US_BASE}/events",
+            params={"active": "true", "closed": "false", "limit": pm_event_limit},
+        )
+        pm_mk_task = client.get(
             f"{POLYMARKET_US_BASE}/markets",
-            params={"active": "true", "closed": "false", "orderBy": "volume", "limit": limit},
+            params={"active": "true", "closed": "false", "orderBy": "volume", "limit": 200},
         )
-        ka_task = client.get(
-            f"{KALSHI_PROD_READ_BASE}/markets",
-            params={"status": "open", "mve_filter": "exclude", "limit": limit},
-        )
-        pm_res, ka_res = await asyncio.gather(pm_task, ka_task, return_exceptions=True)
 
-        if isinstance(pm_res, Exception):
-            errors["polymarket_us"] = str(pm_res)
-        elif pm_res.status_code == 200:
-            raw = pm_res.json()
+        # 2) Kalshi v2: fetch open events with nested markets per series_ticker (throttled to avoid 429)
+        ka_sem = asyncio.Semaphore(4)
+        ka_series_meta = [(cat, st) for cat in target_cats for st in KALSHI_SERIES_BY_CATEGORY[cat]]
+
+        async def _fetch_ka_series(st: str) -> Any:
+            async with ka_sem:
+                return await client.get(
+                    f"{KALSHI_PROD_READ_BASE}/events",
+                    params={
+                        "status": "open",
+                        "with_nested_markets": "true",
+                        "series_ticker": st,
+                        "limit": limit_per_series,
+                    },
+                )
+
+        all_res = await asyncio.gather(
+            pm_ev_task,
+            pm_mk_task,
+            *[_fetch_ka_series(st) for _, st in ka_series_meta],
+            return_exceptions=True,
+        )
+        pm_ev_res, pm_mk_res = all_res[0], all_res[1]
+        ka_results = all_res[2:]
+        ka_series_jobs = [(cat, st, None) for cat, st in ka_series_meta]
+
+        # Parse Polymarket US events (with nested markets)
+        if isinstance(pm_ev_res, Exception):
+            errors["polymarket_us_events"] = str(pm_ev_res)
+        elif pm_ev_res.status_code == 200:
+            for ev in (pm_ev_res.json().get("events") or []):
+                ev_cat = str(ev.get("category") or "")
+                ev_title = str(ev.get("title") or "")
+                ev_slug = str(ev.get("slug") or "")
+                bucket = _classify_pm_category(ev_cat, ev_slug, ev_title)
+                if not bucket or bucket not in pm_by_cat:
+                    continue
+                for m in (ev.get("markets") or []):
+                    if m.get("closed") is True or m.get("active") is False:
+                        continue
+                    slug = str(m.get("slug") or m.get("id") or "")
+                    title = str(m.get("question") or m.get("title") or ev_title or "")
+                    if not slug or not title or is_blocked_combo(slug, title):
+                        continue
+                    pm_by_cat[bucket][slug] = {
+                        "slug": slug,
+                        "title": title,
+                        "category": bucket,
+                        "tokens": _tokenize_title(f"{ev_title} {title}"),
+                    }
+        else:
+            errors["polymarket_us_events"] = f"HTTP {pm_ev_res.status_code}"
+
+        # Parse Polymarket US top-volume open markets (adds live game slates not in first 200 events)
+        if isinstance(pm_mk_res, Exception):
+            errors["polymarket_us_markets"] = str(pm_mk_res)
+        elif pm_mk_res.status_code == 200:
+            raw = pm_mk_res.json()
             items = raw.get("markets") if isinstance(raw, dict) else raw
             for m in (items or []):
                 if m.get("closed") is True or m.get("active") is False:
@@ -563,55 +676,80 @@ async def scan_arbs(
                 title = str(m.get("question") or m.get("title") or "")
                 if not slug or not title or is_blocked_combo(slug, title):
                     continue
-                pm_markets.append({"slug": slug, "title": title, "tokens": _tokenize_title(title), "raw": m})
-        else:
-            errors["polymarket_us"] = f"HTTP {pm_res.status_code}"
-
-        if isinstance(ka_res, Exception):
-            errors["kalshi"] = str(ka_res)
-        elif ka_res.status_code == 200:
-            raw = ka_res.json()
-            for m in (raw.get("markets") or []):
-                ticker = str(m.get("ticker") or "")
-                title = str(m.get("title") or "")
-                if not ticker or not title or is_blocked_combo(ticker, title):
+                bucket = _classify_pm_category(str(m.get("category") or ""), slug, title)
+                if not bucket or bucket not in pm_by_cat:
                     continue
-                ka_markets.append({"ticker": ticker, "title": title, "tokens": _tokenize_title(title), "raw": m})
-        else:
-            errors["kalshi"] = f"HTTP {ka_res.status_code}"
-
-        # Safety fallback: if Kalshi /markets still returned 0 single markets, scan /events
-        if not ka_markets and "kalshi" not in errors:
-            try:
-                ev_res = await client.get(
-                    f"{KALSHI_PROD_READ_BASE}/events",
-                    params={"status": "open", "with_nested_markets": "true", "limit": min(limit, 100)},
+                pm_by_cat[bucket].setdefault(
+                    slug,
+                    {
+                        "slug": slug,
+                        "title": title,
+                        "category": bucket,
+                        "tokens": _tokenize_title(title),
+                    },
                 )
-                if ev_res.status_code == 200:
-                    for ev in (ev_res.json().get("events") or []):
-                        ev_title = str(ev.get("title") or "")
-                        for m in (ev.get("markets") or []):
-                            ticker = str(m.get("ticker") or "")
-                            title = str(m.get("title") or ev_title or "")
-                            if not ticker or not title or is_blocked_combo(ticker, title):
-                                continue
-                            ka_markets.append({"ticker": ticker, "title": title, "tokens": _tokenize_title(title), "raw": m})
-            except Exception as exc:
-                errors["kalshi_events_fallback"] = str(exc)
+        else:
+            errors["polymarket_us_markets"] = f"HTTP {pm_mk_res.status_code}"
 
-        # Candidate matching via Jaccard token similarity
-        candidates: list[tuple[float, dict[str, Any], dict[str, Any]]] = []
-        for pm in pm_markets:
-            for ka in ka_markets:
-                score = _jaccard(pm["tokens"], ka["tokens"])
-                if score >= min_match_score:
-                    candidates.append((score, pm, ka))
+        # Parse Kalshi v2 series event results (deduplicated by ticker)
+        for (cat, st, _), res in zip(ka_series_jobs, ka_results):
+            if isinstance(res, Exception):
+                errors[f"kalshi_{st}"] = str(res)
+                continue
+            if res.status_code != 200:
+                errors[f"kalshi_{st}"] = f"HTTP {res.status_code}"
+                continue
+            evs = res.json().get("events") or []
+            for ev in evs:
+                ev_title = str(ev.get("title") or "")
+                for m in (ev.get("markets") or []):
+                    m_status = str(m.get("status") or "").lower()
+                    if m_status and m_status not in {"open", "active"}:
+                        continue
+                    ticker = str(m.get("ticker") or "")
+                    title = str(m.get("title") or ev_title or "")
+                    if not ticker or not title or is_blocked_combo(ticker, title):
+                        continue
+                    ka_by_cat[cat][ticker] = {
+                        "ticker": ticker,
+                        "series_ticker": st,
+                        "title": title,
+                        "event_title": ev_title,
+                        "category": cat,
+                        "tokens": _tokenize_title(f"{ev_title} {title}"),
+                    }
+
+        # Match strictly within each category
+        candidates: list[tuple[float, str, dict[str, Any], dict[str, Any]]] = []
+        matched_by_cat: dict[str, int] = {c: 0 for c in target_cats}
+        for cat in target_cats:
+            pm_list = list(pm_by_cat[cat].values())
+            ka_list = list(ka_by_cat[cat].values())
+            cat_cands: list[tuple[float, str, dict[str, Any], dict[str, Any]]] = []
+            for pm in pm_list:
+                pm_league = _detect_sports_league(pm["slug"], pm["title"]) if cat == "sports" else None
+                pm_fut = _is_futures_market(pm["slug"], pm["title"]) if cat == "sports" else False
+                for ka in ka_list:
+                    if cat == "sports":
+                        ka_league = _detect_sports_league(ka["ticker"], ka["title"])
+                        ka_fut = _is_futures_market(ka["ticker"], ka["title"])
+                        if pm_league and ka_league and pm_league != ka_league:
+                            continue
+                        if pm_fut != ka_fut:
+                            continue
+                    score = _jaccard(pm["tokens"], ka["tokens"])
+                    if score >= min_match_score:
+                        cat_cands.append((score, cat, pm, ka))
+            cat_cands.sort(key=lambda x: x[0], reverse=True)
+            matched_by_cat[cat] = len(cat_cands)
+            candidates.extend(cat_cands[:max_book_checks])
+
         candidates.sort(key=lambda x: x[0], reverse=True)
         top_pairs = candidates[:max_book_checks]
 
         # Walk both order books for top matched pairs
         opportunities: list[dict[str, Any]] = []
-        for score, pm, ka in top_pairs:
+        for score, cat, pm, ka in top_pairs:
             try:
                 pm_book, ka_book = await asyncio.gather(
                     fetch_polymarket_us_book(client, pm["slug"]),
@@ -621,7 +759,6 @@ async def scan_arbs(
                 errors[f"{pm['slug']}|{ka['ticker']}"] = str(exc)
                 continue
 
-            # Evaluate both directions: (PM YES + KA NO) and (PM NO + KA YES)
             for pm_side, ka_side in (("yes", "no"), ("no", "yes")):
                 pm_asks, pm_bid = parse_polymarket_us_asks(pm_book, pm_side)
                 ka_asks, ka_bid = parse_kalshi_asks(ka_book, ka_side)
@@ -657,6 +794,7 @@ async def scan_arbs(
                 )
 
                 opportunities.append({
+                    "category": cat,
                     "match_score": round(score, 3),
                     "event_title": pm["title"],
                     "kalshi_title": ka["title"],
@@ -679,11 +817,25 @@ async def scan_arbs(
                 })
 
     opportunities.sort(key=lambda x: x["net_roi_pct"], reverse=True)
+    scanned_by_category = {
+        cat: {
+            "polymarket_us": len(pm_by_cat[cat]),
+            "kalshi": len(ka_by_cat[cat]),
+            "matched_pairs": matched_by_cat[cat],
+        }
+        for cat in target_cats
+    }
     return {
         "execution_mode": EXECUTION_MODE,
         "kalshi_use_demo": KALSHI_USE_DEMO,
+        "category": category,
         "compliance": "US single-market only (Polymarket US + Kalshi v2; no parlays/combos)",
-        "scanned": {"polymarket_us": len(pm_markets), "kalshi": len(ka_markets), "matched_pairs": len(top_pairs)},
+        "scanned": {
+            "polymarket_us": sum(len(v) for v in pm_by_cat.values()),
+            "kalshi": sum(len(v) for v in ka_by_cat.values()),
+            "matched_pairs": sum(matched_by_cat.values()),
+        },
+        "scanned_by_category": scanned_by_category,
         "arbs": opportunities,
         "errors": errors,
         "timestamp": int(time.time()),
