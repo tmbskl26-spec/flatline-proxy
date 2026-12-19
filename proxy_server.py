@@ -1,3 +1,4 @@
+from fastapi.responses import FileResponse
 import os, time
 from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Request
@@ -84,3 +85,8 @@ async def crypto():
                 r = await c.get(f"https://api.coinbase.com/v2/prices/{s}-USD/spot")
                 p[s] = float(r.json()["data"]["amount"])
         return {"source": "coinbase", "prices_usd": p, "timestamp": datetime.now(timezone.utc).isoformat()}
+
+
+@app.get("/")
+async def home():
+    return FileResponse("index.html")
