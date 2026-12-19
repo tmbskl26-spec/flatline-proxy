@@ -1,5 +1,5 @@
 """
-FlatLine Pro — $0 Backend Upgrade Router v4 (proxy_upgrades_v4.py)
+FlatLine Pro — $0 Backend Upgrade Router v5 (proxy_upgrades_v5.py)
 Drop-in FastAPI APIRouter for tmbskl26-spec/flatline-proxy.
 
 Compliance & Guardrails:
@@ -572,6 +572,82 @@ def _is_futures_market(ident: str, title: str) -> bool:
     return any(k in s for k in ("-wins-", "champion", "champ", "mvp", "playoff", "division", "super bowl", "finals"))
 
 
+_MONTH_MAP = {
+    "JAN": "01", "FEB": "02", "MAR": "03", "APR": "04", "MAY": "05", "JUN": "06",
+    "JUL": "07", "AUG": "08", "SEP": "09", "OCT": "10", "NOV": "11", "DEC": "12",
+}
+
+_LEAGUE_PREFIX_MAP = {
+    "KXNBAGAME": "nba",
+    "KXNFLGAME": "nfl",
+    "KXNHLGAME": "nhl",
+    "KXNCAAMBGAME": "cbb",
+}
+
+_TEAM_CODE_ALIASES: dict[str, str] = {
+    "la": "lal", "lakers": "lal", "clippers": "lac", "gs": "gsw", "gsw": "gsw",
+    "ny": "nyk", "knicks": "nyk", "bkn": "bkn", "nets": "bkn", "okc": "okc",
+    "no": "nop", "nop": "nop", "sa": "sas", "sas": "sas", "phx": "phx", "pho": "phx",
+    "utah": "uta", "wsh": "was", "was": "was",
+}
+
+
+def _parse_kalshi_game_event(event_ticker: str, event_title: str) -> Optional[dict[str, str]]:
+    """
+    Parse Kalshi game event ticker like `KXNBAGAME-26DEC19PORCHA` into:
+      {"series": "KXNBAGAME", "league": "nba", "date_iso": "2026-12-19",
+       "team_a_name": "Portland", "team_b_name": "Charlotte", "query": "Portland Charlotte"}
+    """
+    m = re.match(r"^(KX(?:NBA|NFL|NHL|NCAAMB)GAME)-(\d{2})([A-Z]{3})(\d{2})([A-Z0-9]+)$", event_ticker.upper())
+    if not m:
+        return None
+    series, yy, mon, dd, _teams = m.groups()
+    mm = _MONTH_MAP.get(mon)
+    if not mm:
+        return None
+    league = _LEAGUE_PREFIX_MAP.get(series)
+    if not league:
+        return None
+    parts = re.split(r"\s+(?:vs\.?|at|@)\s+", event_title.strip(), maxsplit=1, flags=re.IGNORECASE)
+    if len(parts) != 2:
+        return None
+    team_a = re.sub(r"\s+[LC]$", "", parts[0].strip())
+    team_b = re.sub(r"\s+[LC]$", "", parts[1].strip())
+    return {
+        "series": series,
+        "league": league,
+        "date_iso": f"20{yy}-{mm}-{dd}",
+        "event_ticker": event_ticker.upper(),
+        "team_a_name": team_a,
+        "team_b_name": team_b,
+        "query": f"{team_a} {team_b}",
+    }
+
+
+def _slug_matches_kalshi_game(pm_ev_slug: str, pm_ev_title: str, ka_meta: dict[str, str]) -> bool:
+    """
+    Strict exact matcher: requires matching league prefix, exact YYYY-MM-DD date,
+    and both team names appearing in the Polymarket US event title or slug.
+    """
+    slug_l = pm_ev_slug.lower()
+    if not slug_l.startswith(f"{ka_meta['league']}-"):
+        return False
+    if ka_meta["date_iso"] not in slug_l:
+        return False
+    # Check team name/word overlap on event title
+    hay = f"{slug_l} {pm_ev_title.lower()}"
+    for raw_team in (ka_meta["team_a_name"], ka_meta["team_b_name"]):
+        toks = [t for t in re.findall(r"[a-z]+", raw_team.lower()) if len(t) >= 3]
+        if not toks:
+            continue
+        # Match either full first token (e.g. "portland"/"charlotte") or 3-letter prefix in slug
+        code_hit = any(re.search(rf"-{t[:3]}(?:-|$)", slug_l) for t in toks)
+        word_hit = any(t in hay for t in toks)
+        if not (code_hit or word_hit):
+            return False
+    return True
+
+
 _ARBS_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
 _ARBS_CACHE_TTL_SECONDS = 20.0
 
@@ -740,8 +816,10 @@ async def scan_arbs(
                     ka_by_cat[cat][ticker] = {
                         "ticker": ticker,
                         "series_ticker": st,
+                        "event_ticker": str(ev.get("event_ticker") or ""),
                         "title": title,
                         "event_title": ev_title,
+                        "yes_sub_title": str(m.get("yes_sub_title") or ""),
                         "category": cat,
                         "tokens": _tokenize_title(f"{ev_title} {title}"),
                     }
@@ -749,7 +827,98 @@ async def scan_arbs(
         # Match strictly within each category
         candidates: list[tuple[float, str, dict[str, Any], dict[str, Any]]] = []
         matched_by_cat: dict[str, int] = {c: 0 for c in target_cats}
+
+        # A) Deterministic Polymarket US /v1/search lookup for live Kalshi single-game sports events
+        if "sports" in target_cats and ka_by_cat.get("sports"):
+            ka_games: dict[str, dict[str, Any]] = {}
+            for ka in ka_by_cat["sports"].values():
+                ev_tk = ka.get("event_ticker") or ""
+                if not ev_tk or ev_tk in ka_games:
+                    continue
+                meta = _parse_kalshi_game_event(ev_tk, ka.get("event_title") or "")
+                if meta:
+                    ka_games[ev_tk] = {"meta": meta, "markets": []}
+            for ka in ka_by_cat["sports"].values():
+                ev_tk = ka.get("event_ticker") or ""
+                if ev_tk in ka_games:
+                    ka_games[ev_tk]["markets"].append(ka)
+
+            # Query soonest events first (bounded to keep Azure fast & $0-friendly)
+            ordered_games = sorted(ka_games.values(), key=lambda g: g["meta"]["date_iso"])[:16]
+            pm_sem = asyncio.Semaphore(3)
+
+            async def _pm_search_game(game: dict[str, Any]) -> tuple[dict[str, Any], Any]:
+                async with pm_sem:
+                    await asyncio.sleep(0.08)
+                    try:
+                        r = await client.get(
+                            f"{POLYMARKET_US_BASE}/search",
+                            params={"query": game["meta"]["query"]},
+                        )
+                        return game, r
+                    except Exception as exc:
+                        return game, exc
+
+            search_results = await asyncio.gather(*[_pm_search_game(g) for g in ordered_games])
+            for game, sres in search_results:
+                meta = game["meta"]
+                if isinstance(sres, Exception) or sres.status_code != 200:
+                    continue
+                for ev in (sres.json().get("events") or []):
+                    ev_slug = str(ev.get("slug") or "")
+                    ev_title = str(ev.get("title") or "")
+                    if not _slug_matches_kalshi_game(ev_slug, ev_title, meta):
+                        continue
+                    # Pick exact moneyline market (`aec-{league}-...`, no spreads/totals/combos)
+                    ml_market = None
+                    for m in (ev.get("markets") or []):
+                        if m.get("closed") is True or m.get("active") is False:
+                            continue
+                        mslug = str(m.get("slug") or "")
+                        mtitle = str(m.get("question") or m.get("title") or ev_title)
+                        if not mslug.startswith("aec-") or is_blocked_combo(mslug, mtitle):
+                            continue
+                        ml_market = {
+                            "slug": mslug,
+                            "title": mtitle,
+                            "event_title": ev_title,
+                            "category": "sports",
+                            "tokens": _tokenize_title(f"{ev_title} {mtitle}"),
+                        }
+                        break
+                    if not ml_market:
+                        continue
+                    pm_by_cat["sports"][ml_market["slug"]] = ml_market
+                    # Orient sides strictly by matching Kalshi YES team to PM's FIRST team (PM YES = Team A)
+                    # Protects against flipped away/home ordering (e.g. PM prov-syra vs Kalshi SYRPROV).
+                    pm_slug_parts = ml_market["slug"].lower().split("-")
+                    # Typical PM slug: aec-{league}-{team1}-{team2}-YYYY-MM-DD
+                    pm_team1_code = pm_slug_parts[2] if len(pm_slug_parts) >= 4 else ""
+                    pm_team1_name = ""
+                    vs_parts = re.split(r"\s+(?:vs\.?|at|@)\s+", ev_title.strip(), maxsplit=1, flags=re.IGNORECASE)
+                    if vs_parts:
+                        pm_team1_name = vs_parts[0].strip().lower()
+                    pm_t1_words = [w for w in re.findall(r"[a-z]+", pm_team1_name) if len(w) >= 3]
+
+                    ka_team_a = None
+                    for km in game["markets"]:
+                        suffix = km["ticker"].rsplit("-", 1)[-1].lower()
+                        sub = (km.get("yes_sub_title") or km.get("title") or "").lower()
+                        code_match = bool(pm_team1_code and suffix and (suffix.startswith(pm_team1_code[:3]) or pm_team1_code.startswith(suffix[:3])))
+                        word_match = any(w in sub for w in pm_t1_words)
+                        if code_match or word_match:
+                            ka_team_a = km
+                            break
+                    if not ka_team_a:
+                        continue
+                    candidates.append((1.0, "sports", ml_market, ka_team_a))
+                    matched_by_cat["sports"] += 1
+                    break
+
+        # B) Same-category strict token matcher for crypto, finance, and any remaining sports
         for cat in target_cats:
+            if cat == "sports" and matched_by_cat["sports"] > 0:
+                continue
             pm_list = list(pm_by_cat[cat].values())
             ka_list = list(ka_by_cat[cat].values())
             cat_cands: list[tuple[float, str, dict[str, Any], dict[str, Any]]] = []
