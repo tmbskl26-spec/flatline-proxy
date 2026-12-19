@@ -1,5 +1,5 @@
 """
-FlatLine Pro — $0 Backend Upgrade Router (proxy_upgrades.py)
+FlatLine Pro — $0 Backend Upgrade Router v2 (proxy_upgrades_v2.py)
 Drop-in FastAPI APIRouter for tmbskl26-spec/flatline-proxy.
 
 Compliance & Guardrails:
@@ -496,9 +496,11 @@ async def book_check_post(req: BookCheckRequest) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 _STOPWORDS = {
-    "will", "the", "to", "win", "beat", "in", "on", "of", "a", "an", "for",
-    "by", "or", "and", "vs", "game", "match", "today", "tonight", "2026", "2027",
-    "market", "event", "yes", "no", "over", "under", "more", "than",
+    "will", "who", "the", "to", "win", "wins", "beat", "in", "on", "of", "a", "an", "for",
+    "by", "or", "and", "vs", "game", "match", "today", "tonight", "upcoming",
+    "basketball", "football", "hockey", "baseball", "soccer", "tennis",
+    "2026", "2027", "market", "event", "yes", "no", "over", "under", "more", "than",
+    "total", "score", "scored", "points", "goals",
 }
 
 
@@ -515,24 +517,38 @@ def _jaccard(a: set[str], b: set[str]) -> float:
 
 @router.get("/arbs")
 async def scan_arbs(
-    limit: int = Query(40, ge=5, le=100),
+    limit: int = Query(100, ge=10, le=200),
     stake_usd: float = Query(100.0, gt=0),
     min_net_roi_pct: float = Query(-2.0),
-    min_match_score: float = Query(0.42, ge=0.2, le=1.0),
+    min_match_score: float = Query(0.40, ge=0.2, le=1.0),
     max_book_checks: int = Query(8, ge=1, le=20),
 ) -> dict[str, Any]:
     """
     Scan Polymarket US + Kalshi v2 open single markets (strictly NO parlays/combos),
     match overlapping events, walk order books for top candidates, and attach
     liquidity_score, fill_risk_score (1-10), and bet_first leg recommendation.
+
+    v2 Fixes:
+      - Passes `mve_filter="exclude"` to Kalshi v2 /markets so KXMVECROSSCATEGORY
+        combo/parlay markets do not crowd out open single markets.
+      - Passes `closed="false"` and `orderBy="volume"` to Polymarket US /markets
+        so active open markets are fetched instead of stale closed 2025 markets.
+      - Always reads public prod market data from api.elections.kalshi.com/trade-api/v2
+        (demo flag applies only to order execution, never read-only scanning).
     """
     pm_markets: list[dict[str, Any]] = []
     ka_markets: list[dict[str, Any]] = []
     errors: dict[str, str] = {}
 
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        pm_task = client.get(f"{POLYMARKET_US_BASE}/markets", params={"active": "true", "limit": limit})
-        ka_task = client.get(f"{KALSHI_PROD_READ_BASE}/markets", params={"status": "open", "limit": limit})
+        pm_task = client.get(
+            f"{POLYMARKET_US_BASE}/markets",
+            params={"active": "true", "closed": "false", "orderBy": "volume", "limit": limit},
+        )
+        ka_task = client.get(
+            f"{KALSHI_PROD_READ_BASE}/markets",
+            params={"status": "open", "mve_filter": "exclude", "limit": limit},
+        )
         pm_res, ka_res = await asyncio.gather(pm_task, ka_task, return_exceptions=True)
 
         if isinstance(pm_res, Exception):
@@ -541,11 +557,15 @@ async def scan_arbs(
             raw = pm_res.json()
             items = raw.get("markets") if isinstance(raw, dict) else raw
             for m in (items or []):
+                if m.get("closed") is True or m.get("active") is False:
+                    continue
                 slug = str(m.get("slug") or m.get("id") or "")
                 title = str(m.get("question") or m.get("title") or "")
                 if not slug or not title or is_blocked_combo(slug, title):
                     continue
                 pm_markets.append({"slug": slug, "title": title, "tokens": _tokenize_title(title), "raw": m})
+        else:
+            errors["polymarket_us"] = f"HTTP {pm_res.status_code}"
 
         if isinstance(ka_res, Exception):
             errors["kalshi"] = str(ka_res)
@@ -557,6 +577,27 @@ async def scan_arbs(
                 if not ticker or not title or is_blocked_combo(ticker, title):
                     continue
                 ka_markets.append({"ticker": ticker, "title": title, "tokens": _tokenize_title(title), "raw": m})
+        else:
+            errors["kalshi"] = f"HTTP {ka_res.status_code}"
+
+        # Safety fallback: if Kalshi /markets still returned 0 single markets, scan /events
+        if not ka_markets and "kalshi" not in errors:
+            try:
+                ev_res = await client.get(
+                    f"{KALSHI_PROD_READ_BASE}/events",
+                    params={"status": "open", "with_nested_markets": "true", "limit": min(limit, 100)},
+                )
+                if ev_res.status_code == 200:
+                    for ev in (ev_res.json().get("events") or []):
+                        ev_title = str(ev.get("title") or "")
+                        for m in (ev.get("markets") or []):
+                            ticker = str(m.get("ticker") or "")
+                            title = str(m.get("title") or ev_title or "")
+                            if not ticker or not title or is_blocked_combo(ticker, title):
+                                continue
+                            ka_markets.append({"ticker": ticker, "title": title, "tokens": _tokenize_title(title), "raw": m})
+            except Exception as exc:
+                errors["kalshi_events_fallback"] = str(exc)
 
         # Candidate matching via Jaccard token similarity
         candidates: list[tuple[float, dict[str, Any], dict[str, Any]]] = []
