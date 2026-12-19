@@ -1,0 +1,57 @@
+name: FlatLine Hourly Auto-Grader
+
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run without writing updates to Google Sheets'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flatline-auto-grader
+  cancel-in-progress: false
+
+jobs:
+  grade:
+    name: Grade open paper positions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PROXY_BASE_URL: ${{ secrets.PROXY_BASE_URL || 'https://flatline-proxy.calmstone-6d76d6b8.westus2.azurecontainerapps.io' }}
+      GSHEET_ID: ${{ secrets.GSHEET_ID || '1ucTNnGoLF1Hq9AjUv3NVwdviM7EbXjZiqccblLRBrwQ' }}
+      GSHEET_WEBHOOK_URL: ${{ secrets.GSHEET_WEBHOOK_URL }}
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+      EXECUTION_MODE: paper
+      ALLOW_PARLAYS: 'false'
+      POLYMARKET_US_HOST: gateway.polymarket.us
+      DRY_RUN: ${{ inputs.dry_run || 'false' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install minimal dependencies
+        shell: bash
+        run: |
+          python3 -m pip install --disable-pip-version-check --quiet httpx
+          if [[ -n "${GOOGLE_SERVICE_ACCOUNT_JSON:-}" ]]; then
+            python3 -m pip install --disable-pip-version-check --quiet gspread google-auth
+          else
+            echo "GOOGLE_SERVICE_ACCOUNT_JSON not set; skipping gspread/google-auth install (dry-run or webhook mode)."
+          fi
+
+      - name: Run auto-grader
+        run: python3 auto_grader.py
