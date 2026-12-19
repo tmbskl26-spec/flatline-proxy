@@ -90,3 +90,7 @@ async def crypto():
 @app.get("/")
 async def home():
     return FileResponse("index.html")
+
+
+from proxy_upgrades import router as upgrades_router
+app.include_router(upgrades_router)

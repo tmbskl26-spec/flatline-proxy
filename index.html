@@ -104,6 +104,18 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div id="spMore" style="text-align:center;margin-top:10px"></div>
 </div>
 <div class="panel">
+<div class="btw"><div><h3>Live Game Dip &amp; Sale-Point Trends</h3><div class="mut">Track in-game dip entries, sale/exit points, peak rebounds &amp; capture %.</div></div><div class="row"><button class="btn bp bsm" id="gdLogBtn" type="button">Log Game Dip</button><button class="btn bsm" id="gdClrBtn" type="button">Clear</button></div></div>
+<div class="grid g4" style="margin:8px 0">
+<input class="inp" id="gdGame" placeholder="Sport / Game (e.g. NBA LAL@BOS)">
+<select class="inp" id="gdVenue"><option>Kalshi</option><option>Polymarket US</option></select>
+<div class="row" style="gap:4px"><input class="inp" id="gdDip" type="number" value="32" min="1" max="99" placeholder="Dip ¢" style="flex:1"><input class="inp" id="gdSale" type="number" value="44" min="1" max="99" placeholder="Sale ¢" style="flex:1"></div>
+<div class="row" style="gap:4px"><input class="inp" id="gdPeak" type="number" value="51" min="1" max="99" placeholder="Peak ¢" style="flex:1"><select class="inp" id="gdSt" style="flex:1"><option>Sold</option><option>Open</option><option>Stopped</option></select></div>
+</div>
+<div class="grid g4" id="gdStats" style="margin-bottom:8px"></div>
+<div class="svg" id="spSpSvg" style="height:110px;margin-bottom:8px"></div>
+<div class="tw"><table><thead><tr><th>Game / Venue</th><th class="tr">Dip (¢)</th><th class="tr">Sale (¢)</th><th class="tr">Peak (¢)</th><th class="tr">Return %</th><th>Status</th><th class="tr">Time</th></tr></thead><tbody id="gdTbl"></tbody></table></div>
+</div>
+<div class="panel">
 <div class="btw">
 <div><h3>Cross-Venue /arbs Auto-Matcher</h3><div class="mut">Server-side Kalshi v2 ↔ Polymarket US fee-adjusted arb &amp; low-hold scan (<span class="mono">GET /arbs</span>)</div></div>
 <button class="btn bp bsm" id="scanArbsBtn" type="button">Scan /arbs</button>
@@ -163,6 +175,29 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="pills" id="crTfPills" style="margin:8px 0"></div>
 <div class="tw"><table><thead><tr><th>Venue</th><th>Window</th><th>Contract</th><th class="tr">Bid / Ask</th><th class="tr">Action</th></tr></thead><tbody id="crEvTbl"></tbody></table></div>
 </div>
+<div class="panel">
+<div class="btw"><div><h3>Crypto Forecast Projector</h3><div class="mut">Daily · Weekly · Monthly · Quarterly · Annually based on live <span class="mono">/crypto/spot</span> prices.</div></div><span class="b ba">Illustrative Only</span></div>
+<div class="grid g4" style="margin:8px 0">
+<div><label class="mut">Coin</label><select class="inp" id="cCoin"></select></div>
+<div><label class="mut">Starting ($)</label><input class="inp" id="cInit" type="number" value="1000" min="0" step="100"></div>
+<div><label class="mut">Monthly Add ($)</label><input class="inp" id="cMo" type="number" value="100" min="0" step="25"></div>
+<div><label class="mut">Exp. Annual %</label><input class="inp" id="cRt" type="number" value="18" min="-90" max="300" step="1"></div>
+</div>
+<div class="tw"><table><thead><tr><th>Horizon</th><th class="tr">Projected Value</th><th class="tr">Contributed</th><th class="tr">Est. Gain</th><th class="tr">Est. Coins @ Spot</th></tr></thead><tbody id="cProjTbl"></tbody></table></div>
+<div class="mut" style="margin-top:6px">Illustrative estimates only — crypto is highly volatile and future returns are not guaranteed.</div>
+</div>
+<div class="panel">
+<div class="btw"><div><h3>Sale-Point Trend Tracker (5m / 10m / 15m / 30m / 1h)</h3><div class="mut">Logs live <span class="mono">/crypto/spot</span> snapshots &amp; manual dip-to-exit sale points.</div></div><div class="row"><button class="btn bp bsm" id="csLogBtn" type="button">Log Sale Point</button><button class="btn bsm" id="csClrBtn" type="button">Clear</button></div></div>
+<div class="grid g4" style="margin:8px 0">
+<div class="row" style="gap:4px"><select class="inp" id="csWin" style="flex:1"><option>5m</option><option>10m</option><option selected>15m</option><option>30m</option><option>1h</option></select><select class="inp" id="csCoin" style="flex:1"></select></div>
+<input class="inp" id="csDip" type="number" step="any" placeholder="Dip Entry ($)">
+<input class="inp" id="csSale" type="number" step="any" placeholder="Sale / Exit ($)">
+<select class="inp" id="csOut"><option>Hit Target</option><option>Open</option><option>Stopped</option></select>
+</div>
+<div class="grid g4" id="csStats" style="margin-bottom:8px"></div>
+<div class="svg" id="crSpSvg" style="height:110px;margin-bottom:8px"></div>
+<div class="tw"><table><thead><tr><th>Win</th><th>Asset</th><th class="tr">Dip Entry</th><th class="tr">Sale Point</th><th class="tr">Move %</th><th>Outcome</th><th class="tr">Trend</th><th class="tr">Time</th></tr></thead><tbody id="csTbl"></tbody></table></div>
+</div>
 </section>
 <section class="tab" id="tab-stocks">
 <div class="panel">
@@ -184,7 +219,7 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 </div>
 <div class="sub" id="sOut" style="margin-top:10px"></div>
 </div>
-<div><h3>Growth Curve (Inline SVG)</h3><div class="svg" id="stSvg"></div></div>
+<div><h3>Growth Curve (Inline SVG)</h3><div class="svg" id="stSvg"></div><div class="tw" style="margin-top:8px"><table><thead><tr><th>Horizon</th><th class="tr">Projected</th><th class="tr">Contributed</th><th class="tr">Est. Gain</th></tr></thead><tbody id="sHzTbl"></tbody></table></div><div class="mut" style="margin-top:5px">Illustrative estimates based on your assumed annual return — not guarantees.</div></div>
 </div>
 </section>
 <section class="tab" id="tab-ledger">
@@ -326,11 +361,12 @@ $('spCount').textContent=f.length+' sports events';
 var vis=f.slice(0,spLim);
 $('spList').innerHTML=vis.length?vis.map(function(e){
 var o=spOpen[e.id],ns=o?'<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--l)" class="tw"><table><thead><tr><th>Selection</th><th class="tr">YES Bid/Ask</th><th></th></tr></thead><tbody>'+e.mk.map(function(m){return '<tr><td><strong>'+esc(m[1])+'</strong><div class="mono mut" style="font-size:11px">'+esc(m[0])+'</div></td><td class="tr mono">'+Math.round(m[2]*100)+'¢ / '+Math.round(m[3]*100)+'¢</td><td class="tr"><div class="row" style="justify-content:flex-end;gap:4px"><button class="btn btg bsm" data-pt="1" data-v="'+esc(e.v)+'" data-p="'+esc(m[1])+'" data-a="'+(m[3]||.5)+'" data-b="'+(m[2]||0)+'">Test</button><a class="btn bsm" href="'+esc(e.v=='Polymarket US'?pUrl(e.id,m[0]):kUrl(e.ser||e.id.split('-')[0],e.id))+'" target="_blank" rel="noopener noreferrer">Bet ↗</a></div></td></tr>';}).join('')+'</tbody></table></div>':'';
-return '<div class="ev"><div class="btw"><div style="flex:1;min-width:200px"><div class="row" style="gap:5px"><span class="b bc">'+esc(e.v)+'</span><span class="b bg">'+esc(e.sp)+'</span><span class="b ba">'+esc(e.st)+'</span></div><div style="font-weight:700;color:#fff;margin-top:4px">'+esc(e.t)+'</div><div class="mono mut" style="font-size:11px">'+esc(e.id)+' · '+e.mk.length+' market(s)</div></div><div class="row"><button class="btn btg bsm" data-pt="1" data-v="'+esc(e.v)+'" data-p="'+esc(e.t)+'" data-a="'+(e.mk[0]?e.mk[0][3]:.5)+'" data-b="'+(e.mk[0]?e.mk[0][2]:0)+'">Paper Test</button><button class="btn bsm" data-tg="'+esc(e.id)+'">'+(o?'Hide':'Expand')+'</button><a class="btn bsm" href="'+esc(e.u)+'" target="_blank" rel="noopener noreferrer">Open ↗</a></div></div>'+ns+'</div>';
+return '<div class="ev"><div class="btw"><div style="flex:1;min-width:200px"><div class="row" style="gap:5px"><span class="b bc">'+esc(e.v)+'</span><span class="b bg">'+esc(e.sp)+'</span><span class="b ba">'+esc(e.st)+'</span></div><div style="font-weight:700;color:#fff;margin-top:4px">'+esc(e.t)+'</div><div class="mono mut" style="font-size:11px">'+esc(e.id)+' · '+e.mk.length+' market(s)</div></div><div class="row"><button class="btn bsm" data-dl="1" data-v="'+esc(e.v)+'" data-t="'+esc(e.t)+'" data-a="'+(e.mk[0]?e.mk[0][3]:.5)+'">Dip Log</button><button class="btn btg bsm" data-pt="1" data-v="'+esc(e.v)+'" data-p="'+esc(e.t)+'" data-a="'+(e.mk[0]?e.mk[0][3]:.5)+'" data-b="'+(e.mk[0]?e.mk[0][2]:0)+'">Paper Test</button><button class="btn bsm" data-tg="'+esc(e.id)+'">'+(o?'Hide':'Expand')+'</button><a class="btn bsm" href="'+esc(e.u)+'" target="_blank" rel="noopener noreferrer">Open ↗</a></div></div>'+ns+'</div>';
 }).join(''):'<div class="sub mut" style="text-align:center">No matches — click <strong>Load Live Sports</strong> to fetch NBA, NFL, CBB, CFB, NHL, Soccer &amp; Tennis.</div>';
 $('spMore').innerHTML=f.length>spLim?'<button class="btn bp bsm" id="spM">Show Next 20 ('+vis.length+' of '+f.length+')</button>':'';
 var sm=$('spM');if(sm)sm.onclick=function(){spLim+=20;rSp();};
 $('spList').querySelectorAll('[data-tg]').forEach(function(b){b.onclick=function(){spOpen[b.dataset.tg]=!spOpen[b.dataset.tg];rSp();};});
+$('spList').querySelectorAll('[data-dl]').forEach(function(b){b.onclick=function(){$('gdGame').value=b.dataset.t.slice(0,36);$('gdVenue').value=b.dataset.v==='Polymarket US'?'Polymarket US':'Kalshi';var c=Math.round((+b.dataset.a||.35)*100);$('gdDip').value=c;$('gdSale').value=Math.min(99,c+12);$('gdPeak').value=Math.min(99,c+18);toast('Pre-filled Game Dip tracker!');};});
 $('spList').querySelectorAll('[data-pt]').forEach(function(b){b.onclick=function(){var a=Math.max(.01,Math.min(.99,+b.dataset.a||.5));addLgPaper(b.dataset.v,b.dataset.p,a,b.dataset.b);};});
 }
 function loadSports(){
@@ -388,10 +424,32 @@ function rSt(){
 $('stTbl').innerHTML=STOCKS.map(function(s){var dd=((s[3]-s[9])/s[9]*100).toFixed(1);return '<tr><td><strong>'+s[0]+'</strong> <span class="b">'+s[2]+'</span><div class="mut">'+s[1]+'</div></td><td class="tr mono"><strong>$'+s[3].toFixed(2)+'</strong><div class="'+(s[4]>=0?'pos':'neg')+'">'+(s[4]>=0?'+':'')+s[4].toFixed(2)+'%</div></td><td class="tr mono">'+s[5]+'<div class="mut">P/E '+s[6]+' · '+s[7]+'</div></td><td class="tr mono">$'+s[8].toFixed(0)+'–$'+s[9].toFixed(0)+'<div class="pos">'+dd+'%</div></td><td class="tr mono"><span class="pos">$'+(s[3]*.9).toFixed(0)+'</span> / <span class="acc">$'+(s[3]*.95).toFixed(0)+'</span> / $'+(s[3]*.985).toFixed(0)+'</td><td class="mut">'+s[10]+'</td></tr>';}).join('');
 }
 function cSt(){
-var bal=Math.max(0,+$('sInit').value||0),mo=Math.max(0,+$('sMo').value||0),rt=(Math.max(0,+$('sRt').value||0)/100)/12,yr=Math.min(40,Math.max(1,parseInt($('sYr').value,10)||15));
-var con=bal,l=['Y0'],v1=[bal],v2=[con];for(var y=1;y<=yr;y++){for(var m=0;m<12;m++){bal=bal*(1+rt)+mo;con+=mo;}l.push('Y'+y);v1.push(Math.round(bal));v2.push(Math.round(con));}
-$('sOut').innerHTML='<div class="btw"><span>Contributed</span><strong class="mono">$'+fmtN(con)+'</strong></div><div class="btw"><span>Est. Gain</span><strong class="mono pos">+$'+fmtN(bal-con)+'</strong></div><div class="btw" style="margin-top:5px;padding-top:5px;border-top:1px solid var(--l)"><strong>Projected</strong><strong class="mono acc">$'+fmtN(bal)+'</strong></div>';
+var i0=Math.max(0,+$('sInit').value||0),mo=Math.max(0,+$('sMo').value||0),rt=(Math.max(0,+$('sRt').value||0)/100)/12,yr=Math.min(40,Math.max(1,parseInt($('sYr').value,10)||15));
+function simM(months){var b=i0,c=i0;for(var m=0;m<months;m++){b=b*(1+rt)+mo;c+=mo;}return[b,c];}
+var hzs=[['1 Month (1M)',1],['3 Months (3M)',3],['6 Months (6M)',6],['9 Months (9M)',9],['1 Year (1Y)',12],[yr+' Years ('+yr+'Y)',yr*12]];
+var ht=$('sHzTbl');if(ht)ht.innerHTML=hzs.map(function(h){var r=simM(h[1]),g=r[0]-r[1];return '<tr><td><strong>'+h[0]+'</strong></td><td class="tr mono acc">$'+fmtN(r[0])+'</td><td class="tr mono">$'+fmtN(r[1])+'</td><td class="tr mono '+(g>=0?'pos':'neg')+'">'+(g>=0?'+':'')+'$'+fmtN(g)+'</td></tr>';}).join('');
+var fin=simM(yr*12),bal=fin[0],con=fin[1];
+$('sOut').innerHTML='<div class="btw"><span>Contributed ('+yr+'Y)</span><strong class="mono">$'+fmtN(con)+'</strong></div><div class="btw"><span>Est. Gain</span><strong class="mono pos">+$'+fmtN(bal-con)+'</strong></div><div class="btw" style="margin-top:5px;padding-top:5px;border-top:1px solid var(--l)"><strong>Projected ('+yr+'Y)</strong><strong class="mono acc">$'+fmtN(bal)+'</strong></div>';
+var l=['Now'],v1=[i0],v2=[i0],pts=[[1,'1M'],[3,'3M'],[6,'6M'],[9,'9M'],[12,'1Y']];
+pts.forEach(function(p){var r=simM(p[0]);l.push(p[1]);v1.push(Math.round(r[0]));v2.push(Math.round(r[1]));});
+for(var y=2;y<=yr;y++){var ry=simM(y*12);l.push('Y'+y);v1.push(Math.round(ry[0]));v2.push(Math.round(ry[1]));}
 svg('stSvg',l,v1,'#22d3ee',v2);
+}
+function cCrProj(){
+var sel=$('cCoin');if(!sel)return;
+var cur=sel.value||'BTC';
+if(!sel.options||sel.options.length!==SPOT.length){sel.innerHTML=SPOT.map(function(c){return '<option value="'+c[0]+'">'+c[0]+' ('+fp(c[2])+')</option>';}).join('');sel.value=cur;}
+var co=SPOT.find(function(x){return x[0]===(sel.value||'BTC');})||SPOT[0];
+var spot=co[2]||1,i0=Math.max(0,+$('cInit').value||0),mo=Math.max(0,+$('cMo').value||0),ar=(+$('cRt').value||0)/100;
+var dr=Math.pow(1+Math.max(-.95,ar),1/365)-1,dAdd=mo/30.4375;
+var hzs=[['Daily (1D)',1],['Weekly (7D)',7],['Monthly (30D)',30],['Quarterly (91D)',91],['Annually (365D)',365]];
+var tb=$('cProjTbl');if(!tb)return;
+tb.innerHTML=hzs.map(function(h){
+  var days=h[1],b=i0,c=i0;
+  for(var d=0;d<days;d++){b=b*(1+dr)+dAdd;c+=dAdd;}
+  var g=b-c,coins=b/spot;
+  return '<tr><td><strong>'+h[0]+'</strong></td><td class="tr mono acc">$'+fmtN(b)+'</td><td class="tr mono">$'+fmtN(c)+'</td><td class="tr mono '+(g>=0?'pos':'neg')+'">'+(g>=0?'+':'')+'$'+fmtN(g)+'</td><td class="tr mono mut">'+coins.toFixed(spot>100?4:2)+' '+co[0]+'</td></tr>';
+}).join('');
 }
 function rLg(){
 var ex=getExtraLg(),rows=ex.concat(BASE_LG),tot=0,cs=0,cc=0;
@@ -439,13 +497,93 @@ if(b.dataset.obk&&b.dataset.obk.indexOf('kalshi.com')>=0)openU(b.dataset.obk);
 function refLive(){
 var px=getPx();
 getJ(px+'/health',8000).then(function(h){$('pxBadge').textContent='Proxy: LIVE';$('pxBadge').className='b bg';$('pxStat').textContent='HTTP 200 · mode='+(h.execution_mode||'paper')+' · demo='+(h.kalshi_use_demo||'true');}).catch(function(e){$('pxBadge').textContent='Proxy: Snapshot';$('pxBadge').className='b ba';$('pxStat').textContent='Offline ('+e.message+') — showing snapshot';});
-getJ(px+'/crypto/spot',8000).then(function(d){var p=d.prices_usd||{},m={BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',XRP:'XRP',DOGE:'Dogecoin',SUI:'Sui',AVAX:'Avalanche',LINK:'Chainlink',ADA:'Cardano'},n=[];Object.keys(m).forEach(function(k){if(p[k]!=null)n.push([k,m[k],+p[k]]);});if(n.length){SPOT=n;rCr();}}).catch(function(){});
+getJ(px+'/crypto/spot',8000).then(function(d){var p=d.prices_usd||{},m={BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',XRP:'XRP',DOGE:'Dogecoin',SUI:'Sui',AVAX:'Avalanche',LINK:'Chainlink',ADA:'Cardano'},n=[];Object.keys(m).forEach(function(k){if(p[k]!=null)n.push([k,m[k],+p[k]]);});if(n.length){var prevBtc=SPOT[0]?SPOT[0][2]:n[0][2];SPOT=n;rCr();var cs=$('cCoin');if(cs)cs.innerHTML='';cCrProj();if(n[0]&&prevBtc&&n[0][2]!==prevBtc)logCrSp({w:'15m',c:n[0][0],d:prevBtc,s:n[0][2],o:n[0][2]>=prevBtc?'Hit Target':'Open',t:nowHm()});}}).catch(function(){});
 }
 function go(t){
 document.querySelectorAll('.tab').forEach(function(el){el.classList.toggle('on',el.id=='tab-'+t);});
 document.querySelectorAll('.nbtn').forEach(function(el){el.classList.toggle('on',el.dataset.t==t);});
 $('pTitle').textContent=META[t][0];$('pSub').textContent=META[t][1];
 $('side').classList.remove('on');$('bk').classList.remove('on');
+}
+var K_CSP='fl_lite_csp_v1',K_GSP='fl_lite_gsp_v1';
+var DEF_CSP=[
+  {w:'15m',c:'BTC',d:45800,s:46239,o:'Hit Target',t:'10:15'},
+  {w:'10m',c:'ETH',d:1525,s:1544.3,o:'Hit Target',t:'10:25'},
+  {w:'5m',c:'SOL',d:59.2,s:58.91,o:'Stopped',t:'10:30'},
+  {w:'30m',c:'XRP',d:0.761,s:0.7794,o:'Hit Target',t:'10:45'}
+];
+var DEF_GSP=[
+  {g:'NBA LAL/MEM Live',v:'Kalshi',d:34,s:46,p:52,st:'Sold',t:'9:18'},
+  {g:'MLS Cup 2026 Futures',v:'Polymarket US',d:8,s:11,p:14,st:'Open',t:'9:40'},
+  {g:'NFL BUF Live Dip',v:'Kalshi',d:41,s:37,p:43,st:'Stopped',t:'10:02'}
+];
+function nowHm(){var d=new Date();return d.getHours()+':'+(d.getMinutes()<10?'0':'')+d.getMinutes();}
+function postWhTyped(obj){
+  var u=getWh();if(!u||typeof fetch!=='function')return;
+  try{fetch(u,{method:'POST',mode:'no-cors',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)}).catch(function(){});}catch(e){}
+}
+function getList(k,def){var x=null;try{x=JSON.parse(store.get(k)||'null');}catch(e){}return Array.isArray(x)?x:def.slice();}
+function setList(k,arr){store.set(k,JSON.stringify(arr.slice(0,60)));}
+function rCrSp(){
+  var cs=$('csCoin');if(cs&&(!cs.options||cs.options.length!==SPOT.length)){cs.innerHTML=SPOT.map(function(c){return '<option value="'+c[0]+'">'+c[0]+'</option>';}).join('');}
+  var co=SPOT.find(function(x){return x[0]===(cs&&cs.value||'BTC');})||SPOT[0];
+  if($('csDip')&&!$('csDip').value)$('csDip').value=(co[2]*0.985).toFixed(co[2]<2?4:2);
+  if($('csSale')&&!$('csSale').value)$('csSale').value=co[2];
+  var rows=getList(K_CSP,DEF_CSP),moves=[],hits=0,winHits={};
+  rows.forEach(function(r){var mv=r.d>0?((r.s-r.d)/r.d*100):0;moves.push(mv);if(r.o==='Hit Target'){hits++;winHits[r.w]=(winHits[r.w]||0)+1;}});
+  var avgMv=moves.length?moves.reduce(function(a,b){return a+b;},0)/moves.length:0;
+  var posM=moves.filter(function(m){return m>0;}),avgReb=posM.length?posM.reduce(function(a,b){return a+b;},0)/posM.length:0;
+  var bestW='15m',bestN=0;Object.keys(winHits).forEach(function(k){if(winHits[k]>bestN){bestN=winHits[k];bestW=k;}});
+  var hr=rows.length?(hits/rows.length*100):0;
+  if($('csStats'))$('csStats').innerHTML=
+    '<div class="sub"><div class="mut">Avg Rebound</div><strong class="pos mono">+'+avgReb.toFixed(2)+'%</strong></div>'
+    +'<div class="sub"><div class="mut">Avg Sale Move</div><strong class="acc mono">'+(avgMv>=0?'+':'')+avgMv.toFixed(2)+'%</strong></div>'
+    +'<div class="sub"><div class="mut">Hit Rate</div><strong class="mono">'+hr.toFixed(0)+'%</strong></div>'
+    +'<div class="sub"><div class="mut">Best Window</div><strong class="warn mono">'+bestW+'</strong></div>';
+  if($('crSpSvg')&&moves.length>=2){var rev=moves.slice().reverse();svg('crSpSvg',rev.map(function(_,i){return '#'+(i+1);}),rev,'#10b981');}
+  if($('csTbl'))$('csTbl').innerHTML=rows.map(function(r){
+    var mv=r.d>0?((r.s-r.d)/r.d*100):0,tr=mv>0.2?'↑':(mv<-0.2?'↓':'→');
+    return '<tr><td class="mono acc">'+esc(r.w)+'</td><td><strong>'+esc(r.c)+'</strong></td><td class="tr mono">'+fp(r.d)+'</td><td class="tr mono">'+fp(r.s)+'</td><td class="tr mono '+(mv>=0?'pos':'neg')+'">'+(mv>=0?'+':'')+mv.toFixed(2)+'%</td><td><span class="b '+(r.o==='Hit Target'?'bg':r.o==='Stopped'?'':'ba')+'">'+esc(r.o)+'</span></td><td class="tr '+(mv>=0?'pos':'neg')+'"><strong>'+tr+'</strong></td><td class="tr mono mut">'+esc(r.t)+'</td></tr>';
+  }).join('');
+}
+function logCrSp(autoRow){
+  var arr=getList(K_CSP,DEF_CSP),row=autoRow;
+  if(!row){
+    var w=$('csWin').value,c=$('csCoin').value||'BTC',co=SPOT.find(function(x){return x[0]===c;})||SPOT[0];
+    var d=+$('csDip').value||co[2]*0.99,s=+$('csSale').value||co[2],o=$('csOut').value;
+    row={w:w,c:c,d:d,s:s,o:o,t:nowHm()};
+  }
+  arr.unshift(row);setList(K_CSP,arr);rCrSp();
+  postWhTyped({type:'crypto_salepoint',date:new Date().toISOString().slice(0,10),window:row.w,asset:row.c,dip_entry:row.d,sale_point:row.s,move_pct:row.d>0?Number(((row.s-row.d)/row.d*100).toFixed(2)):0,outcome:row.o,mode:'paper'});
+  if(!autoRow)toast('Logged '+row.c+' '+row.w+' sale point!');
+}
+function rGdSp(){
+  var rows=getList(K_GSP,DEF_GSP),dips=0,sales=0,hits=0,capSum=0,capN=0;
+  var rets=[];
+  rows.forEach(function(r){
+    dips+=+r.d||0;sales+=+r.s||0;
+    var ret=r.d>0?((r.s-r.d)/r.d*100):0;rets.push(ret);
+    if(r.s>r.d)hits++;
+    if(r.p>r.d){capSum+=Math.max(0,Math.min(100,((r.s-r.d)/(r.p-r.d))*100));capN++;}
+  });
+  var n=rows.length||1;
+  if($('gdStats'))$('gdStats').innerHTML=
+    '<div class="sub"><div class="mut">Avg Dip Entry</div><strong class="mono">'+(dips/n).toFixed(0)+'¢</strong></div>'
+    +'<div class="sub"><div class="mut">Avg Sale Point</div><strong class="acc mono">'+(sales/n).toFixed(0)+'¢</strong></div>'
+    +'<div class="sub"><div class="mut">Rebound Hit Rate</div><strong class="pos mono">'+(rows.length?(hits/rows.length*100).toFixed(0):0)+'%</strong></div>'
+    +'<div class="sub"><div class="mut">Avg Capture %</div><strong class="warn mono">'+(capN?(capSum/capN).toFixed(0):0)+'%</strong></div>';
+  if($('spSpSvg')&&rets.length>=2){var rv=rets.slice().reverse();svg('spSpSvg',rv.map(function(_,i){return '#'+(i+1);}),rv,'#22d3ee');}
+  if($('gdTbl'))$('gdTbl').innerHTML=rows.map(function(r){
+    var ret=r.d>0?((r.s-r.d)/r.d*100):0;
+    return '<tr><td><strong>'+esc(r.g)+'</strong><div class="mut">'+esc(r.v)+'</div></td><td class="tr mono">'+Math.round(r.d)+'¢</td><td class="tr mono acc">'+Math.round(r.s)+'¢</td><td class="tr mono">'+Math.round(r.p)+'¢</td><td class="tr mono '+(ret>=0?'pos':'neg')+'">'+(ret>=0?'+':'')+ret.toFixed(1)+'%</td><td><span class="b '+(r.st==='Sold'?'bg':r.st==='Stopped'?'':'ba')+'">'+esc(r.st)+'</span></td><td class="tr mono mut">'+esc(r.t)+'</td></tr>';
+  }).join('');
+}
+function logGdSp(){
+  var g=($('gdGame').value||'').trim()||'Live Game Dip';
+  var row={g:g,v:$('gdVenue').value,d:Math.max(1,+$('gdDip').value||30),s:Math.max(1,+$('gdSale').value||40),p:Math.max(1,+$('gdPeak').value||45),st:$('gdSt').value,t:nowHm()};
+  var arr=getList(K_GSP,DEF_GSP);arr.unshift(row);setList(K_GSP,arr);rGdSp();
+  postWhTyped({type:'game_dip_salepoint',date:new Date().toISOString().slice(0,10),game:row.g,venue:row.v,dip_entry_c:row.d,sale_point_c:row.s,peak_rebound_c:row.p,return_pct:Number(((row.s-row.d)/row.d*100).toFixed(2)),status:row.st,mode:'paper'});
+  toast('Logged Game Dip: '+g.slice(0,22));
 }
 function boot(){
 function sr(fn){try{fn();}catch(e){var b=$('errBox'),t=$('errTxt');if(b&&t){t.textContent=e.message||e;b.style.display='block';}}}
@@ -463,6 +601,7 @@ $('crLoadBtn').onclick=loadCrEv;$('dipPct').oninput=rCr;
 ['aT','aP','aK','aReb','aMak'].forEach(function(i){$(i).oninput=cArb;$(i).onchange=cArb;});
 ['hS','hO','hP'].forEach(function(i){$(i).oninput=cHedge;});
 ['sInit','sMo','sRt','sYr'].forEach(function(i){$(i).oninput=cSt;});
+['cCoin','cInit','cMo','cRt'].forEach(function(i){var el=$(i);if(el){el.oninput=cCrProj;el.onchange=cCrProj;}});
 $('openBothBtn').onclick=function(){
 var up=$('aUrlP').value.trim(),uk=$('aUrlK').value.trim();
 if(up&&up.indexOf('polymarket.us')>=0)openU(up);
@@ -472,7 +611,8 @@ toast('Opening Poly US + Kalshi legs (Bet First shown above)');
 $('pxTest').onclick=function(){setPx($('pxInp').value);refLive();toast('Testing proxy…');};
 $('pxReset').onclick=function(){setPx('');$('pxInp').value=DEF_PX;refLive();toast('Reset to default proxy');};
 $('csvBtn').onclick=function(){var csv='Date,Venue,Pick,EntryAsk,Spread,Fee,Close,CLV%,Stake,PnL,Status\n'+getLg().map(function(r){return [r.d,r.v,'"'+String(r.p).replace(/"/g,'""')+'"',r.ea,r.sp,r.fe,r.cl,clvPct(r.ea,r.cl),r.st,r.pl,r.s].join(',');}).join('\n');var a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);a.download='flatline_ledger.csv';a.click();};
-sr(rSp);sr(cArb);sr(cHedge);sr(rCr);sr(rSt);sr(cSt);sr(rLg);
+if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
+sr(rSp);sr(rGdSp);sr(cArb);sr(cHedge);sr(rCr);sr(cCrProj);sr(rCrSp);sr(rSt);sr(cSt);sr(rLg);
 setTimeout(function(){try{refLive();}catch(e){}},200);
 }
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
