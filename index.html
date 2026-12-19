@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro — Sports · Crypto · Stocks</title>
+<title>FlatLine Pro v5 — Sports · Crypto · Stocks</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -122,6 +122,7 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <button class="btn bp bsm" id="scanArbsBtn" type="button">Scan /arbs</button>
 </div>
 <div class="mut mono" id="arbsStatus" style="margin-top:6px">Click Scan /arbs to query your Azure proxy.</div>
+<div id="arbsMeta" style="margin-top:8px"></div>
 <div id="arbsList" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div>
 </div>
 <div class="grid g2">
@@ -211,6 +212,7 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="svg" id="crSpSvg" style="height:110px;margin-bottom:8px"></div>
 <div class="tw"><table><thead><tr><th>Win</th><th>Asset</th><th class="tr">Dip Entry</th><th class="tr">Sale Point</th><th class="tr">Move %</th><th>Outcome</th><th class="tr">Trend</th><th class="tr">Time</th></tr></thead><tbody id="csTbl"></tbody></table></div>
 </div>
+<div class="panel" id="catPanelCr"></div>
 </section>
 <section class="tab" id="tab-stocks">
 <div class="panel">
@@ -234,6 +236,7 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 </div>
 <div><h3>Growth Curve (Inline SVG)</h3><div class="svg" id="stSvg"></div><div class="tw" style="margin-top:8px"><table><thead><tr><th>Horizon</th><th class="tr">Projected</th><th class="tr">Contributed</th><th class="tr">Est. Gain</th></tr></thead><tbody id="sHzTbl"></tbody></table></div><div class="mut" style="margin-top:5px">Illustrative estimates based on your assumed annual return — not guarantees.</div></div>
 </div>
+<div class="panel" id="catPanelSt"></div>
 </section>
 <section class="tab" id="tab-ledger">
 <div class="grid g4">
@@ -494,20 +497,37 @@ var ac=cc?cs/cc:0;$('kClv').textContent='Avg CLV: '+(ac>=0?'+':'')+ac.toFixed(1)
 var c=0,l=['Start'],v=[0];BASE_LG.forEach(function(r,i){c+=r.pl;l.push('#'+(i+1));v.push(c);});svg('plSvg',l,v,'#22d3ee');
 }
 function scanArbs(){
-var px=getPx(),st=$('arbsStatus'),list=$('arbsList');
-st.textContent='Scanning '+px+'/arbs…';list.innerHTML='';
-getJ(px+'/arbs',8000).then(function(r){
-return r;
-}).then(function(d){
+var px=getPx(),st=$('arbsStatus'),list=$('arbsList'),meta=$('arbsMeta');
+st.textContent='Scanning '+px+'/arbs…';list.innerHTML='';if(meta)meta.innerHTML='';
+getJ(px+'/arbs',15000).then(function(d){
 if(!d)return;
+var sc=d.scanned_by_category||{},notes=d.category_notes||{};
+if(meta&&(sc.sports||sc.crypto||sc.finance)){
+  var cats=[['sports','Sports'],['crypto','Crypto'],['finance','Finance']];
+  meta.innerHTML='<div class="grid g3">'+cats.map(function(c){
+    var x=sc[c[0]]||{};
+    var nt=notes[c[0]]||'';
+    return '<div class="sub"><div class="btw"><strong>'+c[1]+'</strong><span class="b '+((+x.matched_pairs||0)>0?'bg':'ba')+'">'+(+x.matched_pairs||0)+' matched</span></div>'
+      +'<div class="mut mono" style="font-size:11px;margin-top:3px">Poly US: '+fmtN(x.polymarket_us||0)+' · Kalshi: '+fmtN(x.kalshi||0)+'</div>'
+      +(nt?'<div class="mut" style="font-size:10.5px;margin-top:3px;line-height:1.3">'+esc(nt)+'</div>':'')
+      +'</div>';
+  }).join('')+'</div>';
+}
 var items=Array.isArray(d)?d:(d.arbs||d.matches||[]);
 if(!items.length){st.textContent='0 fee-adjusted arbs returned right now (try again during live games).';return;}
-st.textContent=items.length+' matched cross-venue arb(s) / low-hold(s) found!';
-list.innerHTML=items.slice(0,15).map(function(a){
-var up=a.poly_url||a.url_poly||pUrl(a.poly_slug,''),uk=a.kalshi_url||a.url_kalshi||kUrl(a.kalshi_series,a.kalshi_ticker);
-return '<div class="ev"><div class="btw"><div><strong>'+esc(a.event||a.title||'Matched Event')+'</strong><div class="mut mono">Stake $'+Number(a.total_stake||100).toFixed(0)+' · Bet First: <span class="acc">'+esc(a.bet_first||'Kalshi')+'</span> · Net ROI: <span class="pos">'+Number(a.net_roi_pct||0).toFixed(2)+'%</span></div></div><div class="row" style="gap:4px"><button type="button" class="btn bsm" data-abk="1" data-ak="'+esc(a.kalshi_ticker||'')+'" data-ap="'+esc(a.poly_slug||'')+'" data-as="'+Number(a.total_stake||100)+'">Depth</button><button type="button" class="btn bp bsm" data-obp="'+esc(up)+'" data-obk="'+esc(uk)+'">Open Both Legs ↗</button></div></div></div>';
+st.textContent=items.length+' matched cross-venue arb(s) / low-hold(s) found!'+(d.cached?' (cached '+Math.round(d.cache_age_seconds||0)+'s)':'');
+list.innerHTML=items.slice(0,20).map(function(a){
+var up=a.poly_url||a.url_poly||pUrl(a.polymarket_slug||a.poly_slug,''),uk=a.kalshi_url||a.url_kalshi||kUrl(a.kalshi_series||String(a.kalshi_ticker||'').split('-')[0],a.kalshi_ticker);
+var ttl=a.event_title||a.event||a.title||'Matched Event';
+var mk=a.market_kind?String(a.market_kind).replace(/_/g,' '):'';
+var ln=(a.line!==null&&a.line!==undefined&&a.line!=='')?(' · Line '+a.line):'';
+var stk=a.max_fillable_stake_usd!=null?a.max_fillable_stake_usd:(a.total_stake||100);
+var roi=Number(a.net_roi_pct||0);
+return '<div class="ev"><div class="btw"><div style="flex:1;min-width:200px"><div class="row" style="gap:5px;margin-bottom:3px"><span class="b bc">'+esc(a.category||'sports')+'</span>'+(mk?'<span class="b">'+esc(mk)+esc(ln)+'</span>':'')+'<span class="b '+(roi>=0?'bg':'ba')+'">Net ROI: '+roi.toFixed(2)+'%</span></div><strong>'+esc(ttl)+'</strong><div class="mut mono" style="font-size:11px">Max Fill $'+Number(stk).toFixed(0)+' · Bet First: <span class="acc">'+esc(a.bet_first||'kalshi')+'</span> · Risk: '+(a.fill_risk_score!=null?a.fill_risk_score+'/10':'—')+'</div></div><div class="row" style="gap:4px"><button type="button" class="btn bsm" data-abk="1" data-ak="'+esc(a.kalshi_ticker||'')+'" data-ap="'+esc(a.polymarket_slug||a.poly_slug||'')+'" data-as="'+Number(stk||100)+'">Depth</button><button type="button" class="btn bp bsm" data-obp="'+esc(up)+'" data-obk="'+esc(uk)+'">Open Both Legs ↗</button></div></div></div>';
 }).join('');
-list.querySelectorAll('[data-abk]').forEach(function(b){b.onclick=function(){$('bkK').value=b.dataset.ak||'';$('bkP').value=b.dataset.ap||'';$('bkS').value=b.dataset.as||100;checkBook();};});
+list.querySelectorAll('[data-abk]').forEach(function(b){b.onclick=function(){
+$('bkK').value=b.dataset.ak||'';$('bkP').value=b.dataset.ap||'';$('bkS').value=b.dataset.as||100;
+checkBook();};});
 list.querySelectorAll('[data-obp]').forEach(function(b){b.onclick=function(){
 if(b.dataset.obp&&b.dataset.obp.indexOf('polymarket.us')>=0)openU(b.dataset.obp);
 if(b.dataset.obk&&b.dataset.obk.indexOf('kalshi.com')>=0)openU(b.dataset.obk);
@@ -709,6 +729,76 @@ function testAlerts(){
     if(out)out.textContent='Could not reach /alerts/check ('+(e&&e.message||'offline')+') — rules saved locally.';
   });
 }
+
+var CAT_DATA=[],CAT_NOTE='AI crypto beta tags (RENDER, NEAR, FIL, ICP) represent indirect narrative/sentiment correlation only — never direct corporate partnerships.',CAT_F='All',CAT_Q='',CAT_ST='Click Load Catalysts to fetch live RSS headlines from GET /catalysts.';
+function rCatPanel(id){
+  var el=$(id);if(!el)return;
+  var terms=CAT_Q.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  var items=CAT_DATA.filter(function(h){
+    var b=String(h.impact_bucket||h.impact||'').toLowerCase();
+    var hasSt=(h.affected_stocks||h.stocks||[]).length>0;
+    var hasCr=(h.affected_crypto||h.crypto||[]).length>0;
+    if(CAT_F==='Stocks'&&!(b==='stocks'||b==='both'||hasSt))return 0;
+    if(CAT_F==='Crypto'&&!(b==='crypto'||b==='both'||hasCr))return 0;
+    if(CAT_F==='Macro'&&!(b==='macro'||h.is_macro_catalyst))return 0;
+    if(terms.length){
+      var beta=(h.speculative_narrative_beta||[]).map(function(x){return typeof x==='string'?x:(x.symbol||'');}).join(' ');
+      var hay=(String(h.title||'')+' '+String(h.source||'')+' '+(h.affected_stocks||h.stocks||[]).join(' ')+' '+(h.affected_crypto||h.crypto||[]).join(' ')+' '+beta).toLowerCase();
+      for(var i=0;i<terms.length;i++){if(hay.indexOf(terms[i])<0)return 0;}
+    }
+    return 1;
+  });
+  var pills=['All','Stocks','Crypto','Macro'].map(function(f){return '<button class="pill'+(CAT_F===f?' on':'')+'" data-cf="'+f+'">'+f+'</button>';}).join('');
+  var rows=items.length?items.slice(0,12).map(function(h){
+    var stks=(h.affected_stocks||h.stocks||[]).map(function(t){return '<span class="b bc">'+esc(t)+'</span>';}).join(' ');
+    var crs=(h.affected_crypto||h.crypto||[]).map(function(t){return '<span class="b bg">'+esc(t)+'</span>';}).join(' ');
+    var betas=(h.speculative_narrative_beta||[]).map(function(x){var sym=typeof x==='string'?x:(x.symbol||'');return '<span class="b ba" title="Indirect sentiment/narrative beta only — not a direct partnership">'+esc(sym)+' (beta)</span>';}).join(' ');
+    var imp=String(h.impact_bucket||h.impact||'info');
+    var lnk=String(h.link||'');
+    var titleHtml=(/^https:\/\//.test(lnk))?'<a href="'+esc(lnk)+'" target="_blank" rel="noopener noreferrer" style="color:#fff;font-weight:700">'+esc(h.title||'Headline')+' ↗</a>':'<strong style="color:#fff">'+esc(h.title||'Headline')+'</strong>';
+    return '<div class="ev" style="padding:8px"><div class="btw" style="align-items:flex-start;gap:8px"><div style="flex:1;min-width:180px">'+titleHtml
+      +'<div class="mut" style="font-size:11px;margin-top:2px">'+esc(h.source||'RSS')+(h.published?' · '+esc(String(h.published).slice(0,22)):'')+'</div>'
+      +'<div class="row" style="gap:4px;margin-top:5px;flex-wrap:wrap">'+(stks||'')+(crs||'')+(betas?'<span class="mut" style="font-size:10px;margin-left:2px">Indirect AI beta:</span> '+betas:'')+'</div>'
+      +'</div><span class="b '+(imp==='both'?'bg':imp==='macro'?'ba':'bc')+'">'+esc(imp.toUpperCase())+'</span></div></div>';
+  }).join(''):'<div class="sub mut" style="text-align:center">'+esc(CAT_DATA.length?'No headlines match that filter/query.':CAT_ST)+'</div>';
+  el.innerHTML='<div class="btw"><div><h3>Catalysts &amp; News Impact</h3><div class="mut">Free public RSS headlines tagged for 10-stock basket, 9-coin crypto &amp; indirect AI beta (<span class="mono">GET /catalysts</span>)</div></div>'
+    +'<button class="btn bp bsm" data-catload="1" type="button">Load Catalysts</button></div>'
+    +'<div class="alert" style="margin:8px 0;font-size:11.5px">'+esc(CAT_NOTE)+'</div>'
+    +'<div class="row" style="margin-bottom:8px"><input class="inp" data-catq="1" type="search" value="'+esc(CAT_Q)+'" placeholder="Filter catalysts (e.g. NVIDIA Anthropic)…" style="flex:1;min-width:180px"><div class="pills">'+pills+'</div></div>'
+    +'<div class="mut mono" style="margin-bottom:6px;font-size:11px">'+esc(CAT_ST)+(CAT_DATA.length?' · Showing '+Math.min(12,items.length)+' of '+items.length:'')+'</div>'
+    +'<div style="display:flex;flex-direction:column;gap:6px">'+rows+'</div>';
+  el.querySelectorAll('[data-cf]').forEach(function(b){b.onclick=function(){CAT_F=b.dataset.cf;rCats();};});
+  el.querySelectorAll('[data-catload]').forEach(function(b){b.onclick=function(){loadCatalysts(CAT_Q);};});
+  var qi=el.querySelector('[data-catq]');
+  if(qi){
+    qi.oninput=function(){CAT_Q=qi.value;rCatsKeepFocus(id);};
+    qi.onkeydown=function(e){if(e.key==='Enter'){CAT_Q=qi.value;loadCatalysts(CAT_Q);}};
+  }
+}
+function rCats(){rCatPanel('catPanelCr');rCatPanel('catPanelSt');}
+function rCatsKeepFocus(srcId){
+  rCatPanel(srcId==='catPanelCr'?'catPanelSt':'catPanelCr');
+  var el=$(srcId);if(!el)return;
+  var terms=CAT_Q.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  // re-render source panel and restore cursor
+  var cur=CAT_Q.length;
+  rCatPanel(srcId);
+  var nq=el.querySelector('[data-catq]');if(nq){try{nq.focus();nq.setSelectionRange(cur,cur);}catch(e){}}
+}
+function loadCatalysts(q){
+  CAT_ST='Loading live RSS catalysts…';rCats();
+  var qs=q&&q.trim()?'?query='+encodeURIComponent(q.trim()):'';
+  getJ(getPx()+'/catalysts'+qs,12000).then(function(d){
+    var arr=d.headlines||d.catalysts||d.items||d.results||[];
+    CAT_DATA=Array.isArray(arr)?arr:[];
+    if(d.speculative_ai_beta_note)CAT_NOTE=String(d.speculative_ai_beta_note);
+    CAT_ST=CAT_DATA.length+' headline(s) loaded'+(d.cached?' (cached '+Math.round(d.cache_age_seconds||0)+'s)':' · live');
+    rCats();
+  }).catch(function(e){
+    CAT_ST='Could not reach /catalysts ('+(e&&e.message||'offline')+'). Retry when Azure proxy is awake.';
+    rCats();
+  });
+}
 function boot(){
 function sr(fn){try{fn();}catch(e){var b=$('errBox'),t=$('errTxt');if(b&&t){t.textContent=e.message||e;b.style.display='block';}}}
 $('pxInp').value=getPx();
@@ -736,7 +826,7 @@ $('pxTest').onclick=function(){setPx($('pxInp').value);refLive();toast('Testing 
 $('pxReset').onclick=function(){setPx('');$('pxInp').value=DEF_PX;refLive();toast('Reset to default proxy');};
 $('csvBtn').onclick=function(){var csv='Date,Venue,Pick,EntryAsk,Spread,Fee,Close,CLV%,Stake,PnL,Status\n'+getLg().map(function(r){return [r.d,r.v,'"'+String(r.p).replace(/"/g,'""')+'"',r.ea,r.sp,r.fe,r.cl,clvPct(r.ea,r.cl),r.st,r.pl,r.s].join(',');}).join('\n');var a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);a.download='flatline_ledger.csv';a.click();};
 if($('injBtn'))$('injBtn').onclick=checkInjuries;if($('injClr'))$('injClr').onclick=function(){$('injBox').style.display='none';};if($('bkBtn'))$('bkBtn').onclick=checkBook;if($('fvBtn'))$('fvBtn').onclick=checkFairValue;['fvA','fvB','fvM'].forEach(function(i){var el=$(i);if(el)el.oninput=function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');};});var _al=getAlRules();if($('alRoi'))$('alRoi').value=_al.min_net_roi_pct;if($('alDep'))$('alDep').value=_al.min_depth_usd;if($('alDip'))$('alDip').value=_al.min_dip_cents;if($('alSaveBtn'))$('alSaveBtn').onclick=saveAlRules;if($('alTestBtn'))$('alTestBtn').onclick=testAlerts;if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
-sr(rSp);sr(rGdSp);sr(cArb);sr(function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');});sr(cHedge);sr(rCr);sr(cCrProj);sr(rCrSp);sr(rSt);sr(cSt);sr(rLg);
+sr(rSp);sr(rGdSp);sr(cArb);sr(rCats);sr(function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');});sr(cHedge);sr(rCr);sr(cCrProj);sr(rCrSp);sr(rSt);sr(cSt);sr(rLg);
 setTimeout(function(){try{refLive();}catch(e){}},200);
 }
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
