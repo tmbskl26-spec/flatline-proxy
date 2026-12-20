@@ -1,5 +1,5 @@
 """
-FlatLine Pro — $0 Backend Upgrade Router v6 (proxy_upgrades_v6.py)
+FlatLine Pro — $0 Backend Upgrade Router v7 (proxy_upgrades_v7.py)
 Drop-in FastAPI APIRouter for tmbskl26-spec/flatline-proxy.
 
 Compliance & Guardrails:
@@ -19,6 +19,7 @@ Mount in proxy_server.py:
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import math
 import os
 import re
@@ -41,6 +42,17 @@ POLYMARKET_US_BASE = "https://gateway.polymarket.us/v1"
 KALSHI_PROD_READ_BASE = "https://api.elections.kalshi.com/trade-api/v2"
 ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports"
 ODDS_API_BASE = "https://api.the-odds-api.com/v4"
+SHARP_API_BASE = "https://api.sharpapi.io/api/v1"
+
+# Kalshi v2 2026 compliance:
+# Legacy /portfolio/orders returns 410 Gone. Any future live execution (only when
+# explicitly approved out of EXECUTION_MODE=paper) MUST use Ed25519-signed requests
+# against /portfolio/events/orders.
+KALSHI_V2_ORDERS_PATH = "/portfolio/events/orders"
+
+# Polymarket US PMXN-2026-6: 70% API taker rebate expires 2027-01-01T00:00:00Z
+PM_US_REBATE_EXPIRY_UTC = datetime(2027, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+PM_US_REBATE_FRACTION = 0.70
 
 EXECUTION_MODE = os.getenv("EXECUTION_MODE", "paper").lower()
 KALSHI_USE_DEMO = os.getenv("KALSHI_USE_DEMO", "true").lower() == "true"
@@ -90,15 +102,41 @@ def kalshi_taker_fee_usd(contracts: float, price: float) -> float:
     return math.ceil(raw * 100.0 - 1e-12) / 100.0
 
 
+def get_pm_us_rebate_status(now_utc: Optional[datetime] = None) -> tuple[bool, str]:
+    """
+    PMXN-2026-6 70% API taker rebate expiration guard.
+    Turns OFF automatically starting 2027-01-01T00:00:00Z unless PM_US_REBATE_ACTIVE=true.
+    """
+    env_override = os.getenv("PM_US_REBATE_ACTIVE", "").strip().lower()
+    if env_override == "true":
+        return True, "PMXN-2026-6 70% API taker rebate active (PM_US_REBATE_ACTIVE=true override)."
+    if env_override == "false":
+        return False, "PMXN-2026-6 70% API taker rebate disabled (PM_US_REBATE_ACTIVE=false override)."
+    now_dt = now_utc or datetime.now(timezone.utc)
+    if now_dt.tzinfo is None:
+        now_dt = now_dt.replace(tzinfo=timezone.utc)
+    if now_dt < PM_US_REBATE_EXPIRY_UTC:
+        return True, "PMXN-2026-6 70% API taker rebate active until 2027-01-01T00:00:00Z."
+    return False, "PMXN-2026-6 70% API taker rebate expired on 2027-01-01T00:00:00Z; full taker fee applied."
+
+
 def polymarket_us_fee_usd(
     contracts: float,
     price: float,
     liquidity: Literal["taker", "maker"] = "taker",
+    now_utc: Optional[datetime] = None,
 ) -> float:
-    """Polymarket US 2026 fee: taker 0.0695 * C * p * (1 - p), maker 0%."""
+    """
+    Polymarket US 2026 fee:
+      - maker: 0%
+      - taker: 0.0695 * C * p * (1 - p), reduced by 70% only while PMXN-2026-6 rebate is active.
+    """
     if liquidity == "maker" or contracts <= 0 or price <= 0.0 or price >= 1.0:
         return 0.0
-    return round(0.0695 * contracts * price * (1.0 - price), 6)
+    base_fee = 0.0695 * contracts * price * (1.0 - price)
+    rebate_active, _ = get_pm_us_rebate_status(now_utc)
+    eff_fee = base_fee * (1.0 - PM_US_REBATE_FRACTION) if rebate_active else base_fee
+    return round(eff_fee, 6)
 
 
 def compute_fee_usd(
@@ -137,12 +175,13 @@ def parse_kalshi_asks(payload: dict[str, Any], side: Literal["yes", "no"]) -> tu
       - NO ask price  = 1.00 - YES bid price
     Supports both legacy `orderbook` (cents) and `orderbook_fp` (dollar strings).
     """
-    ob = payload.get("orderbook") or payload.get("orderbook_fp") or payload
+    # Prefer fixed-point decimal orderbook_fp when both are present (2026 Kalshi v2 format)
+    ob = payload.get("orderbook_fp") or payload.get("orderbook") or payload
     opp_key = "no" if side == "yes" else "yes"
     own_key = "yes" if side == "yes" else "no"
 
-    opp_levels = ob.get(opp_key) or ob.get(f"{opp_key}_dollars") or []
-    own_levels = ob.get(own_key) or ob.get(f"{own_key}_dollars") or []
+    opp_levels = ob.get(f"{opp_key}_dollars") or ob.get(opp_key) or []
+    own_levels = ob.get(f"{own_key}_dollars") or ob.get(own_key) or []
 
     asks: list[tuple[float, float]] = []
     for lvl in opp_levels:
@@ -770,6 +809,32 @@ def _slug_matches_kalshi_game(pm_ev_slug: str, pm_ev_title: str, ka_meta: dict[s
     return True
 
 
+def compute_kalshi_rate_limit_sleep(headers: Any, min_remaining: int = 2, max_sleep: float = 3.0) -> float:
+    """
+    Parse Kalshi X-RateLimit-Remaining and X-RateLimit-Reset response headers
+    to pace subsequent requests smoothly before hitting HTTP 429.
+    """
+    if not headers:
+        return 0.0
+    rem_raw = headers.get("X-RateLimit-Remaining") or headers.get("x-ratelimit-remaining")
+    rst_raw = headers.get("X-RateLimit-Reset") or headers.get("x-ratelimit-reset")
+    try:
+        rem = int(float(rem_raw)) if rem_raw is not None else 999
+    except (TypeError, ValueError):
+        return 0.0
+    if rem > min_remaining:
+        return 0.0
+    if rst_raw is not None:
+        try:
+            rst = float(rst_raw)
+            # Unix epoch seconds vs relative seconds
+            wait_s = (rst - time.time()) if rst > 1_000_000_000 else rst
+            return round(max(0.25, min(wait_s, max_sleep)), 3)
+        except (TypeError, ValueError):
+            pass
+    return 0.5
+
+
 _ARBS_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
 _ARBS_CACHE_TTL_SECONDS = 20.0
 
@@ -839,6 +904,10 @@ async def scan_arbs(
             async with ka_sem:
                 await asyncio.sleep(0.18)
                 resp = await client.get(url, params=params)
+                # Dynamic Kalshi X-RateLimit-* pacing before risking a 429
+                pace_s = compute_kalshi_rate_limit_sleep(resp.headers)
+                if pace_s > 0:
+                    await asyncio.sleep(pace_s)
                 for delay in backoffs:
                     if resp.status_code != 429:
                         break
@@ -1212,9 +1281,12 @@ async def scan_arbs(
         }
         for cat in target_cats
     }
+    rebate_active, rebate_note = get_pm_us_rebate_status()
     payload = {
         "execution_mode": EXECUTION_MODE,
         "kalshi_use_demo": KALSHI_USE_DEMO,
+        "pm_us_rebate_active": rebate_active,
+        "pm_us_rebate_note": rebate_note,
         "category": category,
         "compliance": "US single-market only (Polymarket US + Kalshi v2; no parlays/combos)",
         "cached": False,
@@ -1358,7 +1430,23 @@ async def edge_fairvalue(req: FairValueRequest) -> dict[str, Any]:
     source = "manual_quotes"
     quotes = list(req.quotes)
 
-    if req.odds_api_sport and os.getenv("ODDS_API_KEY", "").strip():
+    # Prefer SharpAPI when SHARP_API_KEY env var is configured
+    if req.odds_api_sport and os.getenv("SHARP_API_KEY", "").strip():
+        sharp_res = await _fetch_sharpapi_odds(sport=req.odds_api_sport, limit=25)
+        if sharp_res.get("ok") and sharp_res.get("odds"):
+            q_sub = (req.event_query or "").lower()
+            for item in sharp_res["odds"]:
+                hay = f"{item.get('home_team', '')} {item.get('away_team', '')} {item.get('event', '')}".lower()
+                if q_sub and q_sub not in hay:
+                    continue
+                oa = item.get("odds_a") or item.get("home_odds")
+                ob = item.get("odds_b") or item.get("away_odds")
+                if oa is not None and ob is not None:
+                    quotes.append(BookQuote(book=str(item.get("book") or "sharpapi"), odds_a=float(oa), odds_b=float(ob), weight=3.0))
+                    source = "sharpapi_env"
+                    break
+
+    if not quotes and req.odds_api_sport and os.getenv("ODDS_API_KEY", "").strip():
         live_quotes = await _fetch_odds_api_quotes(req.odds_api_sport, req.event_query)
         if live_quotes:
             quotes = live_quotes
@@ -1790,3 +1878,88 @@ async def get_catalysts(
     }
     _CATALYSTS_CACHE[cache_key] = (time.monotonic(), payload)
     return payload
+
+
+# ---------------------------------------------------------------------------
+# UPGRADE 6: SharpAPI Integration (75s TTL Cache) & Health Status
+# ---------------------------------------------------------------------------
+
+_SHARP_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_SHARP_CACHE_TTL_SECONDS = 75.0  # Stays well under SharpAPI 12 req/min free limit
+
+
+async def _fetch_sharpapi_odds(sport: Optional[str] = None, limit: int = 25) -> dict[str, Any]:
+    """
+    Fetch live sharp odds from https://api.sharpapi.io/api/v1/odds using SHARP_API_KEY
+    from os.getenv ONLY. Never logs, echoes, or returns the API key on success or error.
+    """
+    api_key = os.getenv("SHARP_API_KEY", "").strip()
+    if not api_key:
+        return {"ok": False, "configured": False, "odds": [], "note": "SHARP_API_KEY not configured; using fallback."}
+
+    cache_key = f"{(sport or 'all').strip().lower()}|{limit}"
+    now_ts = time.monotonic()
+    cached = _SHARP_CACHE.get(cache_key)
+    if cached and (now_ts - cached[0]) < _SHARP_CACHE_TTL_SECONDS:
+        hit = dict(cached[1])
+        hit["cached"] = True
+        hit["cache_age_seconds"] = round(now_ts - cached[0], 1)
+        return hit
+
+    params: dict[str, Any] = {"limit": limit}
+    if sport and sport.strip():
+        params["sport"] = sport.strip().lower()
+
+    req_headers = {**HEADERS, "X-API-Key": api_key}
+    try:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+            resp = await client.get(f"{SHARP_API_BASE}/odds", params=params, headers=req_headers)
+        if resp.status_code == 429:
+            return {"ok": False, "configured": True, "odds": [], "note": "SharpAPI rate limit (429); fallback active."}
+        if resp.status_code >= 400:
+            return {"ok": False, "configured": True, "odds": [], "note": f"SharpAPI returned HTTP {resp.status_code}; fallback active."}
+        raw = resp.json()
+        odds_list = raw.get("data") or raw.get("odds") or (raw if isinstance(raw, list) else [])
+        result = {
+            "ok": True,
+            "configured": True,
+            "cached": False,
+            "cache_age_seconds": 0.0,
+            "ttl_seconds": int(_SHARP_CACHE_TTL_SECONDS),
+            "sport": sport or "all",
+            "count": len(odds_list),
+            "odds": odds_list[:limit],
+            "timestamp": int(time.time()),
+        }
+        _SHARP_CACHE[cache_key] = (time.monotonic(), result)
+        return result
+    except Exception:
+        # Never leak request headers/key in exception text
+        return {"ok": False, "configured": True, "odds": [], "note": "SharpAPI request failed; fallback active."}
+
+
+@router.get("/sharp/odds")
+async def sharp_odds(
+    sport: Optional[str] = Query(None, description="Optional sport filter (e.g. nba, nfl, nhl, cbb)"),
+    limit: int = Query(25, ge=1, le=100),
+) -> dict[str, Any]:
+    """Cached SharpAPI live sharp odds endpoint (75s TTL, zero key leakage)."""
+    return await _fetch_sharpapi_odds(sport=sport, limit=limit)
+
+
+@router.get("/health/upgrades")
+async def upgrades_health() -> dict[str, Any]:
+    """Lightweight health metadata including PMXN-2026-6 rebate status & SharpAPI config flag."""
+    rebate_active, rebate_note = get_pm_us_rebate_status()
+    return {
+        "ok": True,
+        "version": "v7",
+        "execution_mode": EXECUTION_MODE,
+        "kalshi_use_demo": KALSHI_USE_DEMO,
+        "kalshi_orders_path": KALSHI_V2_ORDERS_PATH,
+        "pm_us_rebate_active": rebate_active,
+        "pm_us_rebate_note": rebate_note,
+        "sharp_api_configured": bool(os.getenv("SHARP_API_KEY", "").strip()),
+        "odds_api_configured": bool(os.getenv("ODDS_API_KEY", "").strip()),
+        "timestamp": int(time.time()),
+    }
