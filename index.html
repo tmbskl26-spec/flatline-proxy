@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v7 — Sports · Crypto · Stocks</title>
+<title>FlatLine Pro v8 — Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -57,6 +57,18 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 .toast{position:fixed;right:14px;bottom:14px;background:#0e2544;border:1px solid var(--c);color:#fff;padding:9px 13px;border-radius:9px;font-size:13px;font-weight:700;display:none;z-index:80}
 .bk{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:35}
 @media(max-width:900px){.side{transform:translateX(-100%)}.side.on{transform:translateX(0)}.bk.on{display:block}.main{margin-left:0}.menu{display:inline-block}.g4{grid-template-columns:repeat(2,1fr)}.g3,.g2{grid-template-columns:1fr}}
+
+.p1{background:rgba(16,185,129,.18);color:#34d399;border:1px solid rgba(16,185,129,.4)}
+.p2{background:rgba(34,211,238,.16);color:#22d3ee;border:1px solid rgba(34,211,238,.38)}
+.p3{background:rgba(59,130,246,.16);color:#60a5fa;border:1px solid rgba(59,130,246,.38)}
+.p4{background:rgba(168,85,247,.16);color:#c084fc;border:1px solid rgba(168,85,247,.38)}
+.p5{background:rgba(148,163,184,.12);color:#cbd5e1;border:1px solid rgba(148,163,184,.25)}
+.p6{background:rgba(245,158,11,.12);color:#fbbf24;border:1px solid rgba(245,158,11,.28)}
+.inv-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+@media(max-width:720px){.inv-strip{grid-template-columns:repeat(2,1fr)}}
+.inv-c{background:rgba(15,23,42,.65);border:1px solid var(--l);border-radius:8px;padding:7px 10px}
+.eb td{padding:7px 6px;vertical-align:middle}
+.eb th{font-size:10.5px;letter-spacing:.03em;text-transform:uppercase}
 </style>
 </head>
 <body>
@@ -92,16 +104,25 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <section class="tab on" id="tab-sports">
 <div class="panel">
 <div class="btw">
-<div><h2>Major Sports Events (Kalshi v2 &amp; Polymarket US)</h2><div class="mut">Major sports only — politics, mentions, weather &amp; parlays stripped out.</div></div>
-<div class="row"><button class="btn bsm" id="spLoadBtn" type="button">Load Live Sports</button><button class="btn bsm" id="injBtn" type="button">Check Injuries</button><span class="b bg" id="spCount">Snapshot</span></div>
+<div><h2>Priority Edge Board (Kalshi v2 &amp; Polymarket US)</h2><div class="mut">Ranked OddsJam-style: <span class="mono">P1 ARB &gt; P2 +EV &gt; P3 LOW-HOLD &gt; P4 PROP &gt; P5 GAME &gt; P6 FUTURE</span> · Paper Mode · No Parlays</div></div>
+<div class="row"><button class="btn bsm" id="spLoadBtn" type="button">Load Games</button><button class="btn bsm" id="prLoadBtn" type="button">Load Props</button><button class="btn bsm" id="injBtn" type="button">Check Injuries</button><span class="b bg" id="spCount">Loading…</span></div>
 </div>
-<div class="row" style="margin-top:10px">
-<input class="inp" id="spQ" type="search" placeholder="Filter teams, leagues, matchups…" style="flex:1;min-width:180px">
+<div class="inv-strip" id="invStrip" style="margin-top:10px">
+<div class="inv-c"><div class="mut" style="font-size:10.5px">GAMES</div><strong class="mono" id="invG">—</strong></div>
+<div class="inv-c"><div class="mut" style="font-size:10.5px">SPREADS / TOTALS</div><strong class="mono" id="invS">—</strong></div>
+<div class="inv-c"><div class="mut" style="font-size:10.5px">PLAYER PROPS</div><strong class="mono" id="invP">—</strong></div>
+<div class="inv-c"><div class="mut" style="font-size:10.5px">FUTURES / LEADERS</div><strong class="mono" id="invF">—</strong></div>
+</div>
+<div class="mut mono" id="invNote" style="font-size:10.5px;margin-bottom:8px">Querying live Kalshi v2 &amp; Polymarket US coverage…</div>
+<div class="pills" id="prTierPills" style="margin-bottom:6px"></div>
+<div class="row" style="margin-top:4px">
+<input class="inp" id="spQ" type="search" placeholder="Filter team, player, ticker, league…" style="flex:1;min-width:180px">
 <div class="pills" id="spStatPills"></div>
 </div>
-<div class="pills" id="spPills" style="margin-top:8px"></div>
+<div class="pills" id="spPills" style="margin-top:6px"></div>
+<div class="pills" id="propBar" style="margin-top:6px;display:none"></div>
 <div id="injBox" class="sub" style="margin-top:8px;display:none"><div class="btw"><span class="mut mono" id="injStat">ESPN Injury Kill-Switch</span><button class="btn bsm" id="injClr" type="button">Hide</button></div><div id="injList" style="display:flex;flex-direction:column;gap:4px;margin-top:6px"></div></div>
-<div id="spList" style="display:flex;flex-direction:column;gap:8px;margin-top:12px"></div>
+<div class="tw" style="margin-top:10px"><table class="eb"><thead><tr><th>Priority</th><th>Event / Player + Line</th><th>Venue &amp; Price</th><th class="tr">Width</th><th class="tr">Edge / ROI</th><th class="tr">Liquidity</th><th class="tr">¼-Kelly</th><th>Inj</th><th class="tr">Actions</th></tr></thead><tbody id="spList"></tbody></table></div>
 <div id="spMore" style="text-align:center;margin-top:10px"></div>
 </div>
 <div class="panel">
@@ -141,7 +162,7 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="grid g2">
 <div class="panel">
 <h3>Arb &amp; Low-Hold Auto-Sizer</h3>
-<div class="mut" style="margin-bottom:8px">Exact 2026 Kalshi <span class="mono">ceil(.07·C·P·(1-P))</span> &amp; Poly US <span class="mono">.0695·C·p·(1-p)</span></div>
+<div class="mut" style="margin-bottom:8px">Exact 2026 Kalshi <span class="mono">ceil(.07·C·P·(1-P))</span> &amp; Poly US <span class="mono">.0695·C·p·(1-p)</span> (70% rebate ends Dec 31)</div>
 <div class="grid g2">
 <div><label class="mut">Total Stake ($)</label><input class="inp" id="aT" type="number" value="100"></div>
 <div><label class="mut">Poly US YES (¢)</label><input class="inp" id="aP" type="number" value="47" min="1" max="99"></div>
@@ -305,7 +326,10 @@ var SPORTS=['All Sports','NBA','NFL','CBB','CFB','NHL','Soccer','Tennis'],spF='A
 var SPOT=[['BTC','Bitcoin',46239],['ETH','Ethereum',1544.30],['SOL','Solana',58.91],['XRP','XRP',0.779416],['DOGE','Dogecoin',0.048703],['SUI','Sui',0.598531],['AVAX','Avalanche',6.12],['LINK','Chainlink',7.95],['ADA','Cardano',0.132711]];
 var STOCKS=[['VOO','Vanguard S&P 500','Index ETF',658.66,-.35,'Core ETF','—','—',578.46,718.47,'10+ yrs'],['QQQM','Invesco NASDAQ 100','Index ETF',273.05,-.65,'Growth ETF','—','—',228.75,314.12,'7–10+ yrs'],['MSFT','Microsoft','Tech',440.93,.39,'$3.26T','22.9','0.89%',349.20,559.15,'5–10+ yrs'],['NVDA','NVIDIA','Semis',135.56,-1.60,'$3.31T','14.8','0.73%',118.25,243.37,'5–10 yrs'],['GOOGL','Alphabet A','Tech',277.80,-.76,'$3.42T','14.6','0.31%',259.00,408.61,'5–10 yrs'],['AMZN','Amazon','Tech',258.95,-.19,'$2.81T','21.0','—',196.00,287.20,'5–10 yrs'],['BRK.B','Berkshire B','Financials',568.04,.16,'$1.20T','15.8','—',464.01,596.92,'10+ yrs'],['AVGO','Broadcom','Semis',381.91,-1.84,'$1.86T','41.8','0.74%',278.00,495.00,'5–10 yrs'],['COST','Costco','Consumer',1024.60,.48,'$452.5B','46.5','0.58%',846.80,1123.67,'10+ yrs'],['LLY','Eli Lilly','Healthcare',1319.20,-.51,'$1.25T','43.0','0.60%',850.51,1475.25,'5–10 yrs']];
 var BASE_LG=[{d:'2026-12-08',v:'NBA',p:'LAL/MEM Over 224.5',ea:.524,sp:0,fe:0,cl:.545,st:22,pl:20,s:'Win'},{d:'2026-12-09',v:'NFL',p:'BUF -3.5 Single',ea:.519,sp:0,fe:0,cl:.538,st:21.6,pl:20,s:'Win'},{d:'2026-12-10',v:'Kalshi',p:'BTC > Target (NO)',ea:.54,sp:.01,fe:.32,cl:.52,st:20,pl:-20,s:'Loss'},{d:'2026-12-12',v:'Arb',p:'Poly US / Kalshi',ea:.48,sp:.01,fe:.44,cl:.51,st:25,pl:3.12,s:'Win'},{d:'2026-12-14',v:'NHL',p:'EDM ML Single',ea:.556,sp:0,fe:0,cl:.575,st:20,pl:16,s:'Win'},{d:'2026-12-16',v:'CBB',p:'DUKE -4.5 Single',ea:.528,sp:0,fe:0,cl:.542,st:19.52,pl:-12.56,s:'Loss'}];
-var spMode='Games';
+var spMode='Games',prTier='All',propStat='All',PROP_ROWS=[],PROP_NOTE='',ARB_BOARD=[],INV_DATA=null,INJ_MAP={};
+var BANKROLL=1000,KELLY_CAP=50;
+var TIERS=['All','Arbs & +EV','Low-Hold','Player Props','Games','Futures'];
+var PSTATS=['All','PTS','REB','AST','3PT','PRA','Pass Yds','Pass TDs','Rush Yds','Rec Yds','Rec','TD','Goal','Save','Protected Only'];
 var SP_EV=[
 {v:'Polymarket US',id:'tec-mls-winner-2026-11-07',sp:'Soccer',st:'Upcoming',kind:'Futures',t:'Major League Soccer Champion 2026',u:'https://polymarket.us/event/tec-mls-winner-2026-11-07-vwh',mk:[['tec-mls-winner-2026-11-07-vwh','Vancouver Whitecaps',.08,.09],['tec-mls-winner-2026-11-07-ner','New England Revolution',.04,.05]]}
 ];
@@ -330,7 +354,7 @@ function pUrl(ev,mk){var m=String(mk||'').trim(),e=String(ev||'').trim();if(m)re
 function kFee(c,p){return Math.ceil(.07*c*p*(1-p)*100)/100;}
 function pFee(c,p,r){var x=.0695*c*p*(1-p);return r?x*.3:x;}
 function bad(s){s=String(s||'').toLowerCase();return /mvecrosscategory|combo|parlay|politics|election|pope|nato|mars|warming|volcano|weather|mention|ipo|oscar|grammy|kxfusion|nuclear|fusion|\bhost\b|\bwho\b|career|endstreak|drought/.test(s);}
-function isFuture(s){s=String(s||'').toLowerCase();return /\bmvp\b|\bdpoy\b|\bopoy\b|\broy\b|\bcoy\b|champion|winner|award|finals|super bowl|world series|stanley cup|\btitle\b|draft|next team|coach|futures/.test(s);}
+function isFuture(s){s=String(s||'').toLowerCase();return /\bmvp\b|\bdpoy\b|\bopoy\b|\broy\b|\bcoy\b|champion|winner|award|finals|super bowl|world series|stanley cup|\btitle\b|draft|next team|coach|futures|\bseed\b|most[a-z]+|leader|lead the|playoff|division|conference|season|\bwins\b|\byards\b|\btds\b|\bsacks\b|2027-01-10/.test(s);}
 function detSp(s){
 s=String(s||'').toUpperCase();
 if(/\bNBA\b|KXNBA|LAKERS|CELTICS|BASKETBALL/.test(s)&&!/NCAAB|CBB|COLLEGE/.test(s))return 'NBA';
@@ -373,85 +397,268 @@ var p2=v2?'<polyline fill="none" stroke="#8fa3c0" stroke-width="1.6" stroke-dash
 var f=function(n){return n>=1000?'$'+(n/1000).toFixed(0)+'k':'$'+Math.round(n);};
 box.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" width="100%" height="100%" preserveAspectRatio="none"><line x1="'+P+'" y1="'+(H-P)+'" x2="'+(W-8)+'" y2="'+(H-P)+'" stroke="#1e3558"/><polygon fill="'+col+'" fill-opacity=".14" points="'+P+','+(H-P)+' '+p1+' '+X(v1.length-1).toFixed(1)+','+(H-P)+'"/>'+p2+'<polyline fill="none" stroke="'+col+'" stroke-width="2.4" points="'+p1+'"/><text x="'+(P+2)+'" y="14" fill="#8fa3c0" font-size="10">'+f(mx)+'</text><text x="'+(P+2)+'" y="'+(H-9)+'" fill="#8fa3c0" font-size="10">'+esc(lbl[0])+'</text><text x="'+(W-44)+'" y="'+(H-9)+'" fill="#8fa3c0" font-size="10">'+esc(lbl[lbl.length-1])+'</text></svg>';
 }
+function qKelly(edgePct,ask){
+  var e=+edgePct||0,p=Math.min(.95,Math.max(.05,+ask||.5));
+  if(e<=0)return 0;
+  var f=(e/100)/Math.max(.05,(1-p));
+  return Math.min(KELLY_CAP,Math.max(1,Math.round(BANKROLL*f*0.25)));
+}
+function fmtTs(iso){
+  if(!iso)return 'TBD';
+  var t=Date.parse(iso);if(!isFinite(t))return 'TBD';
+  var d=new Date(t),mo=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()];
+  var h=d.getHours(),ap=h>=12?'p':'a';h=h%12||12;
+  var mn=d.getMinutes();return mo+' '+d.getDate()+' '+h+(mn<10?':0':':')+mn+ap;
+}
+function tierMeta(tr){
+  if(tr===1)return ['P1 ARB','p1'];
+  if(tr===2)return ['P2 +EV','p2'];
+  if(tr===3)return ['P3 LOW-HOLD','p3'];
+  if(tr===4)return ['P4 PROP','p4'];
+  if(tr===5)return ['P5 GAME','p5'];
+  return ['P6 FUTURE','p6'];
+}
+function injFlagFor(txt){
+  var s=String(txt||'').toLowerCase(),ks=Object.keys(INJ_MAP);
+  for(var i=0;i<ks.length;i++){if(ks[i]&&s.indexOf(ks[i])>=0)return INJ_MAP[ks[i]];}
+  return '';
+}
+function buildBoardRows(){
+  var rows=[];
+  ARB_BOARD.forEach(function(a,idx){
+    var roi=Number(a.net_roi_pct||0);
+    var tr=roi>0?1:(roi>=-2.5?3:5);
+    var sp=detSp((a.event_title||'')+' '+(a.kalshi_ticker||'')+' '+(a.polymarket_slug||''));
+    if(!sp)sp='Sports';
+    var up=a.poly_url||a.url_poly||pUrl(a.polymarket_slug||a.poly_slug,'');
+    var uk=a.kalshi_url||a.url_kalshi||kUrl(a.kalshi_series||String(a.kalshi_ticker||'').split('-')[0],a.kalshi_ticker);
+    var pmLeg=a.legs&&a.legs.polymarket_us||{};
+    var pAsk=pmLeg.vwap_price!=null?+pmLeg.vwap_price:.5;
+    var spd=pmLeg.spread_cents!=null?Number(pmLeg.spread_cents):null;
+    var stk=a.max_fillable_stake_usd!=null?Number(a.max_fillable_stake_usd):100;
+    rows.push({
+      tier:tr,score:Math.round((tr===1?950:tr===3?750:480)+roi*20),
+      sp:sp,st:'Live',kind:'Arb',ts:0,
+      t:a.event_title||a.event||'Matched Arb',
+      sub:(a.market_kind||'moneyline').replace(/_/g,' ')+(a.line!=null?' · Line '+a.line:'')+' · Bet First: '+String(a.bet_first||'kalshi').toUpperCase(),
+      v:'PM US ↔ Kalshi',priceTxt:(Math.round(pAsk*100)+'¢ PM'),
+      width:spd,edge:roi,liq:stk,kelly:roi>0?qKelly(roi,pAsk):0,
+      id:a.polymarket_slug||a.kalshi_ticker||'',kalshi_ticker:a.kalshi_ticker||'',poly_slug:a.polymarket_slug||'',
+      ask:pAsk,bid:0,u:up,uk:uk,arbIdx:idx
+    });
+  });
+  PROP_ROWS.forEach(function(pr){
+    var ask=+pr.yes_ask||+pr.ask||0,bid=+pr.yes_bid||+pr.bid||0;
+    var wd=(ask>0&&bid>0)?Math.round((ask-bid)*100):(pr.spread_cents!=null?+pr.spread_cents:null);
+    var liq=+pr.open_interest||+pr.liquidity_usd||0;
+    rows.push({
+      tier:4,score:600+(pr.priority_score||0),
+      sp:pr.sport?String(pr.sport).toUpperCase():'NBA',st:pr.is_live?'Live':'Upcoming',kind:'Prop',
+      stat:pr.stat||pr.stat_type||'',prot:!!pr.injury_protected||/\*PROT|PROTECT/i.test(String(pr.title||'')+String(pr.ticker||'')),
+      ts:pr.start_ts||Date.parse(pr.event_time||'')||9999999999999,
+      t:(pr.player||'Player')+' '+(pr.stat_label||pr.stat||'')+(pr.line!=null?' '+pr.line:''),
+      sub:pr.matchup||pr.title||pr.ticker||'',
+      v:'Kalshi',priceTxt:(bid?Math.round(bid*100)+'¢':'—')+' / '+(ask?Math.round(ask*100)+'¢':'—'),
+      width:wd,edge:pr.edge_pct!=null?+pr.edge_pct:null,liq:liq,kelly:pr.edge_pct>0?qKelly(pr.edge_pct,ask):0,
+      id:pr.ticker||'',kalshi_ticker:pr.ticker||'',poly_slug:'',ask:ask,bid:bid,
+      u:kUrl(String(pr.ticker||'').split('-')[0],pr.event_ticker||pr.ticker||''),inj:pr.injury_flag||''
+    });
+  });
+  SP_EV.forEach(function(e){
+    if(bad(e.id+' '+e.t))return;
+    var kd=e.kind||(isFuture(e.id+' '+e.t)?'Futures':'Games');
+    var tr=kd==='Futures'?6:5;
+    var m0=e.mk&&e.mk[0]?e.mk[0]:[e.id,'',0,0];
+    var bid=+m0[2]||0,ask=+m0[3]||0;
+    var wd=(ask>0&&bid>0&&ask>=bid)?Math.round((ask-bid)*100):null;
+    var tsVal=e.ts||9999999999999;
+    var pLabel=(bid||ask)?(Math.round(bid*100)+'¢ / '+Math.round(ask*100)+'¢'):'—';
+    rows.push({
+      tier:tr,score:tr===5?400:100,
+      sp:e.sp||'Other',st:e.st||'Upcoming',kind:kd,ts:tsVal,
+      t:e.t,sub:(m0[1]?m0[1]+' · ':'')+e.id+(e.ts?' · '+fmtTs(new Date(e.ts).toISOString()):''),
+      v:e.v,priceTxt:pLabel,width:wd,edge:null,liq:+e.oi||0,kelly:0,
+      id:m0[0]||e.id,kalshi_ticker:e.v==='Kalshi'?(m0[0]||e.id):'',poly_slug:e.v==='Polymarket US'?(m0[0]||e.id):'',
+      ask:ask,bid:bid,u:e.u
+    });
+  });
+  rows.sort(function(a,b){
+    if(a.tier!==b.tier)return a.tier-b.tier;
+    if(a.tier===5&&a.ts!==b.ts)return a.ts-b.ts;
+    if(b.score!==a.score)return b.score-a.score;
+    return (b.liq||0)-(a.liq||0);
+  });
+  return rows;
+}
+function rInv(){
+  if(INV_DATA){
+    if($('invG'))$('invG').textContent=fmtN(INV_DATA.games!=null?INV_DATA.games:((INV_DATA.kalshi_games||0)+(INV_DATA.polymarket_games||0)));
+    if($('invS'))$('invS').textContent=fmtN(INV_DATA.spreads_totals!=null?INV_DATA.spreads_totals:0);
+    if($('invP'))$('invP').textContent=fmtN(INV_DATA.player_props!=null?INV_DATA.player_props:PROP_ROWS.length);
+    if($('invF'))$('invF').textContent=fmtN(INV_DATA.futures!=null?INV_DATA.futures:0);
+    if($('invNote'))$('invNote').textContent='Live coverage from GET /sports/inventory'+(INV_DATA.updated?' · '+INV_DATA.updated:'');
+    return;
+  }
+  var gc=SP_EV.filter(function(e){return (e.kind||'Games')==='Games'&&!bad(e.id+' '+e.t);}).length;
+  var fc=SP_EV.filter(function(e){return (e.kind||'Games')==='Futures'&&!bad(e.id+' '+e.t);}).length;
+  if($('invG'))$('invG').textContent=fmtN(gc);
+  if($('invS'))$('invS').textContent=fmtN(ARB_BOARD.filter(function(a){return /spread|total/i.test(String(a.market_kind||''));}).length);
+  if($('invP'))$('invP').textContent=fmtN(PROP_ROWS.length);
+  if($('invF'))$('invF').textContent=fmtN(fc);
+}
 function rSp(){
-$('spStatPills').innerHTML=['Games','Futures'].map(function(m){return '<button class="pill'+(spMode==m?' on':'')+'" data-md="'+m+'">'+m+'</button>';}).join('')+['All','Live','Upcoming'].map(function(s){return '<button class="pill g'+(spS==s?' on':'')+'" data-s="'+s+'">'+s+'</button>';}).join('');
-$('spStatPills').querySelectorAll('[data-md]').forEach(function(b){b.onclick=function(){spMode=b.dataset.md;spLim=20;rSp();};});
-$('spStatPills').querySelectorAll('[data-s]').forEach(function(b){b.onclick=function(){spS=b.dataset.s;spLim=20;rSp();};});
-$('spPills').innerHTML=SPORTS.map(function(s){return '<button class="pill'+(spF==s?' on':'')+'" data-sp="'+s+'">'+s+'</button>';}).join('');
-$('spPills').querySelectorAll('button').forEach(function(b){b.onclick=function(){spF=b.dataset.sp;spLim=20;rSp();};});
-var q=($('spQ').value||'').toLowerCase();
-var f=SP_EV.filter(function(e){
-  if(bad(e.id+' '+e.t))return 0;
-  var kd=e.kind||(isFuture(e.id+' '+e.t)?'Futures':'Games');
-  if(spMode==='Games'&&kd==='Futures')return 0;
-  if(spMode==='Futures'&&kd!=='Futures')return 0;
-  if(spF!='All Sports'&&e.sp!=spF)return 0;
-  if(spS!='All'&&e.st!=spS)return 0;
-  if(q&&(e.t+' '+e.id+' '+e.sp).toLowerCase().indexOf(q)<0)return 0;
-  return 1;
-});
-f.sort(function(a,b){return ((a.st==='Live'?0:1)-(b.st==='Live'?0:1))||((a.arb?0:1)-(b.arb?0:1));});
-$('spCount').textContent=f.length+' '+(spMode==='Games'?'games':'futures');
-var vis=f.slice(0,spLim);
-$('spList').innerHTML=vis.length?vis.map(function(e){
-var o=spOpen[e.id],ns=o?'<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--l)" class="tw"><table><thead><tr><th>Selection</th><th class="tr">YES Bid/Ask</th><th></th></tr></thead><tbody>'+e.mk.map(function(m){return '<tr><td><strong>'+esc(m[1])+'</strong><div class="mono mut" style="font-size:11px">'+esc(m[0])+'</div></td><td class="tr mono">'+Math.round(m[2]*100)+'¢ / '+Math.round(m[3]*100)+'¢</td><td class="tr"><div class="row" style="justify-content:flex-end;gap:4px"><button class="btn btg bsm" data-pt="1" data-v="'+esc(e.v)+'" data-p="'+esc(m[1])+'" data-a="'+(m[3]||.5)+'" data-b="'+(m[2]||0)+'">Test</button><a class="btn bsm" href="'+esc(e.v=='Polymarket US'?pUrl(e.id,m[0]):kUrl(e.ser||e.id.split('-')[0],e.id))+'" target="_blank" rel="noopener noreferrer">Bet ↗</a></div></td></tr>';}).join('')+'</tbody></table></div>':'';
-return '<div class="ev"><div class="btw"><div style="flex:1;min-width:200px"><div class="row" style="gap:5px"><span class="b bc">'+esc(e.v)+'</span><span class="b bg">'+esc(e.sp)+'</span><span class="b ba">'+esc(e.st)+'</span></div><div style="font-weight:700;color:#fff;margin-top:4px">'+esc(e.t)+'</div><div class="mono mut" style="font-size:11px">'+esc(e.id)+' · '+e.mk.length+' market(s)</div></div><div class="row"><button class="btn bsm" data-bk="1" data-v="'+esc(e.v)+'" data-id="'+esc(e.mk[0]?e.mk[0][0]:e.id)+'">Depth</button><button class="btn bsm" data-dl="1" data-v="'+esc(e.v)+'" data-t="'+esc(e.t)+'" data-a="'+(e.mk[0]?e.mk[0][3]:.5)+'">Dip Log</button><button class="btn btg bsm" data-pt="1" data-v="'+esc(e.v)+'" data-p="'+esc(e.t)+'" data-a="'+(e.mk[0]?e.mk[0][3]:.5)+'" data-b="'+(e.mk[0]?e.mk[0][2]:0)+'">Paper Test</button><button class="btn bsm" data-tg="'+esc(e.id)+'">'+(o?'Hide':'Expand')+'</button><a class="btn bsm" href="'+esc(e.u)+'" target="_blank" rel="noopener noreferrer">Open ↗</a></div></div>'+ns+'</div>';
-}).join(''):'<div class="sub mut" style="text-align:center">No matches — click <strong>Load Live Sports</strong> to fetch NBA, NFL, CBB, CFB, NHL, Soccer &amp; Tennis.</div>';
-$('spMore').innerHTML=f.length>spLim?'<button class="btn bp bsm" id="spM">Show Next 20 ('+vis.length+' of '+f.length+')</button>':'';
-var sm=$('spM');if(sm)sm.onclick=function(){spLim+=20;rSp();};
-$('spList').querySelectorAll('[data-tg]').forEach(function(b){b.onclick=function(){spOpen[b.dataset.tg]=!spOpen[b.dataset.tg];rSp();};});
-$('spList').querySelectorAll('[data-bk]').forEach(function(b){b.onclick=function(){if(b.dataset.v==='Polymarket US'){$('bkP').value=b.dataset.id||'';$('bkK').value='';}else{$('bkK').value=b.dataset.id||'';$('bkP').value='';}checkBook();};});
-$('spList').querySelectorAll('[data-dl]').forEach(function(b){b.onclick=function(){$('gdGame').value=b.dataset.t.slice(0,36);$('gdVenue').value=b.dataset.v==='Polymarket US'?'Polymarket US':'Kalshi';var c=Math.round((+b.dataset.a||.35)*100);$('gdDip').value=c;$('gdSale').value=Math.min(99,c+12);$('gdPeak').value=Math.min(99,c+18);toast('Pre-filled Game Dip tracker!');};});
-$('spList').querySelectorAll('[data-pt]').forEach(function(b){b.onclick=function(){var a=Math.max(.01,Math.min(.99,+b.dataset.a||.5));addLgPaper(b.dataset.v,b.dataset.p,a,b.dataset.b);};});
+  if($('prTierPills')){
+    $('prTierPills').innerHTML=TIERS.map(function(t){return '<button class="pill'+(prTier===t?' on':'')+'" data-ptier="'+t+'">'+t+'</button>';}).join('');
+    $('prTierPills').querySelectorAll('button').forEach(function(b){b.onclick=function(){prTier=b.dataset.ptier;spLim=30;rSp();};});
+  }
+  if($('spStatPills')){
+    $('spStatPills').innerHTML=['All','Live','Upcoming'].map(function(s){return '<button class="pill g'+(spS==s?' on':'')+'" data-s="'+s+'">'+s+'</button>';}).join('');
+    $('spStatPills').querySelectorAll('button').forEach(function(b){b.onclick=function(){spS=b.dataset.s;spLim=30;rSp();};});
+  }
+  if($('spPills')){
+    $('spPills').innerHTML=SPORTS.map(function(s){return '<button class="pill'+(spF==s?' on':'')+'" data-sp="'+s+'">'+s+'</button>';}).join('');
+    $('spPills').querySelectorAll('button').forEach(function(b){b.onclick=function(){spF=b.dataset.sp;spLim=30;rSp();};});
+  }
+  var pb=$('propBar');
+  if(pb){
+    pb.style.display=prTier==='Player Props'?'flex':'none';
+    if(prTier==='Player Props'){
+      pb.innerHTML=PSTATS.map(function(st){return '<button class="pill g'+(propStat===st?' on':'')+'" data-pst="'+st+'">'+st+'</button>';}).join('');
+      pb.querySelectorAll('button').forEach(function(b){b.onclick=function(){propStat=b.dataset.pst;rSp();};});
+    }
+  }
+  rInv();
+  var q=($('spQ').value||'').toLowerCase();
+  var all=buildBoardRows();
+  var f=all.filter(function(r){
+    if(prTier==='Arbs & +EV'&&!(r.tier===1||r.tier===2))return 0;
+    if(prTier==='Low-Hold'&&r.tier!==3)return 0;
+    if(prTier==='Player Props'&&r.tier!==4)return 0;
+    if(prTier==='Games'&&r.tier!==5)return 0;
+    if(prTier==='Futures'&&r.tier!==6)return 0;
+    if(prTier==='All'&&r.tier===6)return 0;
+    if(prTier==='Player Props'&&propStat!=='All'){
+      if(propStat==='Protected Only'&&!r.prot)return 0;
+      if(propStat!=='Protected Only'&&String(r.stat||r.t||'').toLowerCase().indexOf(propStat.toLowerCase())<0)return 0;
+    }
+    if(spF!='All Sports'&&r.sp!=spF)return 0;
+    if(spS!='All'&&r.st!=spS)return 0;
+    if(q&&(r.t+' '+r.sub+' '+r.sp+' '+r.v+' '+r.id).toLowerCase().indexOf(q)<0)return 0;
+    return 1;
+  });
+  $('spCount').textContent=f.length+' ranked row'+(f.length===1?'':'s');
+  var vis=f.slice(0,spLim);
+  $('spList').innerHTML=vis.length?vis.map(function(r){
+    var tm=tierMeta(r.tier);
+    var wdTxt=r.width!=null?'<span class="mono '+(r.width<=5?'pos':(r.width<=15?'warn':'mut'))+'">'+r.width+'¢</span>':'<span class="mut">—</span>';
+    var edTxt=r.edge!=null?'<span class="mono '+(r.edge>=0?'pos':'neg')+'">'+(r.edge>=0?'+':'')+r.edge.toFixed(2)+'%</span>':'<span class="mut">—</span>';
+    var lqTxt=r.liq>0?'<span class="mono">$'+(r.liq>=1e6?(r.liq/1e6).toFixed(1)+'M':r.liq>=1e3?(r.liq/1e3).toFixed(0)+'k':Math.round(r.liq))+'</span>':'<span class="mut">—</span>';
+    var klTxt=r.kelly>0?'<span class="mono acc">$'+r.kelly+'</span>':'<span class="mut">—</span>';
+    var inj=r.inj||injFlagFor(r.t+' '+r.sub);
+    var injHtml=inj?'<span class="b ba" title="'+esc(inj)+'">OUT</span>':(r.prot?'<span class="b bg">*PROT</span>':'<span class="mut">—</span>');
+    var acts='<div class="row" style="justify-content:flex-end;gap:3px;flex-wrap:nowrap">'
+      +'<button class="btn bsm" style="padding:3px 6px" data-bk="1" data-k="'+esc(r.kalshi_ticker)+'" data-p="'+esc(r.poly_slug)+'" title="Order-Book Depth">Depth</button>'
+      +'<button class="btn bsm" style="padding:3px 6px" data-dl="1" data-v="'+esc(r.v==='Polymarket US'?'Polymarket US':'Kalshi')+'" data-t="'+esc(r.t)+'" data-a="'+(r.ask||.5)+'" title="Pre-fill Game Dip">Dip</button>'
+      +(r.arbIdx!=null?'<button class="btn btg bsm" style="padding:3px 6px" data-alog="'+r.arbIdx+'">Log</button>':'<button class="btn btg bsm" style="padding:3px 6px" data-pt="1" data-v="'+esc(r.v==='Polymarket US'?'Polymarket US':'Kalshi')+'" data-p="'+esc(r.t)+'" data-a="'+(r.ask||.5)+'" data-b="'+(r.bid||0)+'">Log</button>')
+      +'<a class="btn bsm" style="padding:3px 6px" href="'+esc(r.u)+'" target="_blank" rel="noopener noreferrer">↗</a>'
+      +'</div>';
+    return '<tr>'
+      +'<td style="white-space:nowrap"><span class="b '+tm[1]+'">'+tm[0]+'</span></td>'
+      +'<td style="min-width:190px"><div><strong>'+esc(r.t)+'</strong> <span class="b" style="font-size:9.5px;padding:1px 5px">'+esc(r.sp)+'</span>'+(r.st==='Live'?' <span class="b bg" style="font-size:9.5px;padding:1px 5px">LIVE</span>':'')+'</div><div class="mut mono" style="font-size:10.5px">'+esc(r.sub)+'</div></td>'
+      +'<td style="white-space:nowrap"><div style="font-size:11px">'+esc(r.v)+'</div><div class="mono" style="font-size:11.5px;color:#fff">'+esc(r.priceTxt)+'</div></td>'
+      +'<td class="tr">'+wdTxt+'</td>'
+      +'<td class="tr">'+edTxt+'</td>'
+      +'<td class="tr">'+lqTxt+'</td>'
+      +'<td class="tr">'+klTxt+'</td>'
+      +'<td>'+injHtml+'</td>'
+      +'<td class="tr">'+acts+'</td>'
+      +'</tr>';
+  }).join(''):'<tr><td colspan="9" class="mut" style="text-align:center;padding:18px">'+esc(prTier==='Player Props'?(PROP_NOTE||'No player props loaded yet — click Load Props.'):'No matching rows — click Load Games to pull live NBA, NFL, CBB, CFB, NHL, Soccer & Tennis.')+'</td></tr>';
+  $('spMore').innerHTML=f.length>spLim?'<button class="btn bp bsm" id="spM">Show Next 30 ('+vis.length+' of '+f.length+')</button>':'';
+  var sm=$('spM');if(sm)sm.onclick=function(){spLim+=30;rSp();};
+  $('spList').querySelectorAll('[data-bk]').forEach(function(b){b.onclick=function(){$('bkK').value=b.dataset.k||'';$('bkP').value=b.dataset.p||'';checkBook();};});
+  $('spList').querySelectorAll('[data-dl]').forEach(function(b){b.onclick=function(){$('gdGame').value=b.dataset.t.slice(0,36);$('gdVenue').value=b.dataset.v;var c=Math.round((+b.dataset.a||.35)*100);$('gdDip').value=c;$('gdSale').value=Math.min(99,c+12);$('gdPeak').value=Math.min(99,c+18);toast('Pre-filled Game Dip tracker!');};});
+  $('spList').querySelectorAll('[data-pt]').forEach(function(b){b.onclick=function(){addLgPaper(b.dataset.v,b.dataset.p,Math.max(.01,Math.min(.99,+b.dataset.a||.5)),b.dataset.b);};});
+  $('spList').querySelectorAll('[data-alog]').forEach(function(b){b.onclick=function(){
+    var a=ARB_BOARD[+b.dataset.alog];if(!a)return;
+    var u=getWh();if(!u){toast('Configure your Sheet Webhook URL in Ledger & Health first.');return;}
+    var ttl=a.event_title||a.event||'Matched Event',stk=a.max_fillable_stake_usd!=null?Number(a.max_fillable_stake_usd):100;
+    postWhTyped({type:'arb_snapshot',event_title:ttl,pm_slug:a.polymarket_slug||a.poly_slug||'',pm_side:a.polymarket_side||'yes',kalshi_ticker:a.kalshi_ticker||'',kalshi_side:a.kalshi_side||'no',matched_contracts:Number(a.matched_contracts||0),total_cost:Number(a.total_cost!=null?a.total_cost:stk),fees:Number(a.total_fees_usd||0),net_profit:Number(a.net_profit_usd||0),net_roi_pct:Number(a.net_roi_pct||0),liquidity_score:Number(a.liquidity_score||0),fill_risk:a.fill_risk_score!=null?a.fill_risk_score:'',bet_first:a.bet_first||'kalshi',notes:(a.category||'sports')+' · mode=paper'});
+    b.textContent='✓';b.disabled=true;toast('Arb snapshot logged: '+ttl.slice(0,24));
+  };});
+}
+function loadInventory(){
+  getJ(getPx()+'/sports/inventory',10000).then(function(d){
+    INV_DATA=d||null;rInv();
+  }).catch(function(e){
+    INV_DATA=null;
+    if($('invNote'))$('invNote').textContent='Live counts from loaded games (deploy proxy_upgrades_v8.py to activate GET /sports/inventory).';
+    rInv();
+  });
+}
+function loadProps(){
+  PROP_NOTE='Loading live player props from GET /props…';
+  if(prTier==='Player Props')rSp();
+  var sp=(spF&&spF!=='All Sports')?spF.toLowerCase():'all';
+  var qs='?sport='+encodeURIComponent(sp)+'&limit=100'+(propStat!=='All'&&propStat!=='Protected Only'?'&stat='+encodeURIComponent(propStat):'');
+  getJ(getPx()+'/props'+qs,12000).then(function(d){
+    PROP_ROWS=Array.isArray(d)?d:(d.props||d.items||[]);
+    PROP_NOTE=PROP_ROWS.length?('Loaded '+PROP_ROWS.length+' live player props.'):'No player props returned right now.';
+    rSp();
+  }).catch(function(e){
+    PROP_ROWS=[];
+    PROP_NOTE='Player Props endpoint offline ('+(e&&e.message==='HTTP 404'?'deploy proxy_upgrades_v8.py to activate GET /props':(e&&e.message||'offline'))+').';
+    if(prTier==='Player Props')rSp();
+  });
 }
 function loadSports(){
-var px=getPx(),map={};$('spCount').textContent='Loading games…';
-SP_EV.forEach(function(e){if(e.sp!='Other'&&!bad(e.id+' '+e.t)&&e.arb)map[e.v+e.id]=e;});
-var K_SERIES=[
-  ['KXNBAGAME','NBA'],
-  ['KXNFLGAME','NFL'],
-  ['KXNHLGAME','NHL'],
-  ['KXNCAAMBGAME','CBB'],
-  ['KXNCAAFGAME','CFB'],
-  ['KXEPLGAME','Soccer'],
-  ['KXATPMATCH','Tennis'],
-  ['KXWTAMATCH','Tennis']
-];
-var reqs=K_SERIES.map(function(sr){
-  return getJ(px+'/kalshi/markets?series_ticker='+sr[0]+'&status=open&limit=25',12000).then(function(d){
-    (d.markets||[]).forEach(function(m){
-      var et=m.event_ticker||m.ticker||'';
-      if(!et||bad(et+' '+(m.title||'')+' '+(m.rules_primary||'')))return;
-      var k='Kalshi'+et;
-      if(!map[k]){
-        var rp=String(m.rules_primary||'');
-        var mt=rp.match(/wins the (.+?) (?:Pro |College )?(?:Basketball|Football|Hockey|Soccer|Tennis)?\s*(?:game|match)/i);
-        var title=mt?mt[1]:(m.title||m.yes_sub_title||et);
-        map[k]={v:'Kalshi',id:et,ser:sr[0],sp:sr[1],st:'Upcoming',kind:'Games',t:title,u:kUrl(sr[0],et),mk:[]};
-      }
-      if(map[k].mk.length<4){
-        map[k].mk.push([m.ticker,m.yes_sub_title||m.subtitle||m.title||m.ticker,+m.yes_bid_dollars||0,+m.yes_ask_dollars||0]);
-      }
-    });
-  }).catch(function(){});
-});
-reqs.push(getJ(px+'/polymarket/events?active=true&closed=false&categories=sports&limit=100',12000).then(function(d){
-  (d.events||[]).forEach(function(e){
-    if(bad(e.slug+' '+e.title))return;
-    var sp=detSp(e.slug+' '+e.title+' '+(e.categories||[]).join(' '));if(!sp)return;
-    var mk=(e.markets||[]).slice(0,6).map(function(m){var ys=(m.marketSides||[]).find(function(x){return /yes/i.test(x.description||'');})||(m.marketSides||[])[0]||{},p=+ys.price||+m.lastPrice||0;return[m.slug||'',m.question||m.title||m.slug,p,p];});
-    var st=e.startDate&&Date.parse(e.startDate)>Date.now()?'Upcoming':'Live';
-    var kd=isFuture(e.slug+' '+e.title)?'Futures':'Games';
-    map['Polymarket US'+e.slug]={v:'Polymarket US',id:e.slug,sp:sp,st:st,kind:kd,t:e.title||e.slug,u:'https://polymarket.us/event/'+encodeURIComponent(e.slug),mk:mk.length?mk:[[e.slug,'Yes',0,0]]};
+  var px=getPx(),map={};$('spCount').textContent='Loading games…';
+  var K_SERIES=[
+    ['KXNBAGAME','NBA'],
+    ['KXNFLGAME','NFL'],
+    ['KXNHLGAME','NHL'],
+    ['KXNCAAMBGAME','CBB'],
+    ['KXNCAAFGAME','CFB'],
+    ['KXEPLGAME','Soccer'],
+    ['KXATPMATCH','Tennis'],
+    ['KXWTAMATCH','Tennis']
+  ];
+  var reqs=K_SERIES.map(function(sr){
+    return getJ(px+'/kalshi/events?series_ticker='+sr[0]+'&status=open&with_nested_markets=true&limit=50',15000).then(function(d){
+      (d.events||[]).forEach(function(e){
+        var et=e.event_ticker||'';
+        if(!et||bad(et+' '+(e.title||'')))return;
+        var mks=(e.markets||[]).slice(0,4);
+        var mk=mks.map(function(m){return[m.ticker,m.yes_sub_title||m.subtitle||m.title||m.ticker,+m.yes_bid_dollars||0,+m.yes_ask_dollars||0];});
+        var occ=(mks[0]&&(mks[0].occurrence_datetime||mks[0].expected_expiration_time))||e.strike_date||'';
+        var ts=occ?Date.parse(occ):9999999999999;
+        var oi=mks.reduce(function(s,m){return s+(+m.open_interest_fp||0);},0);
+        var isLive=ts<Date.now()&&ts>Date.now()-18000000;
+        map['Kalshi'+et]={v:'Kalshi',id:et,ser:sr[0],sp:sr[1],st:isLive?'Live':'Upcoming',kind:'Games',ts:isFinite(ts)?ts:9999999999999,oi:oi,t:e.title||et,u:kUrl(sr[0],et),mk:mk.length?mk:[[et,'Yes',0,0]]};
+      });
+    }).catch(function(){});
   });
-}).catch(function(){}));
-Promise.all(reqs).then(function(){
-  SP_EV=Object.keys(map).map(function(k){return map[k];});
-  var gc=SP_EV.filter(function(e){return e.kind!=='Futures';}).length;
-  if(!SP_EV.length)toast('No live games returned — check proxy health.');
-  else toast('Loaded '+gc+' live/upcoming games ('+SP_EV.length+' total w/ futures)!');
-  rSp();
-});
+  reqs.push(getJ(px+'/polymarket/events?active=true&closed=false&categories=sports&limit=100',15000).then(function(d){
+    (d.events||[]).forEach(function(e){
+      var sl=String(e.slug||''),ti=String(e.title||'');
+      if(bad(sl+' '+ti))return;
+      var sp=detSp(sl+' '+ti+' '+(e.categories||[]).join(' '));if(!sp)return;
+      var isGameSlug=/^aec-/i.test(sl)||/vs\.?|at/i.test(ti);
+      var kd=(isGameSlug&&!isFuture(sl+' '+ti))?'Games':'Futures';
+      var mk=(e.markets||[]).slice(0,6).map(function(m){var ys=(m.marketSides||[]).find(function(x){return /yes/i.test(x.description||'');})||(m.marketSides||[])[0]||{},p=+ys.price||+m.lastPrice||0;return[m.slug||'',m.question||m.title||m.slug,p,p];});
+      var ts=e.startDate?Date.parse(e.startDate):9999999999999;
+      var st=(kd==='Games'&&ts<Date.now()&&ts>Date.now()-18000000)?'Live':'Upcoming';
+      map['Polymarket US'+sl]={v:'Polymarket US',id:sl,sp:sp,st:st,kind:kd,ts:isFinite(ts)?ts:9999999999999,oi:+(e.volume||0),t:ti||sl,u:'https://polymarket.us/event/'+encodeURIComponent(sl),mk:mk.length?mk:[[sl,'Yes',0,0]]};
+    });
+  }).catch(function(){}));
+  Promise.all(reqs).then(function(){
+    SP_EV=Object.keys(map).map(function(k){return map[k];});
+    var gc=SP_EV.filter(function(e){return e.kind==='Games';}).length;
+    var fc=SP_EV.filter(function(e){return e.kind==='Futures';}).length;
+    if(!SP_EV.length)toast('No live games returned — check proxy health.');
+    else toast('Loaded '+gc+' live/upcoming games + '+fc+' futures!');
+    rSp();
+  });
 }
 function cArb(){
 var T=Math.max(1,+$('aT').value||100),pY=Math.min(.99,Math.max(.01,(+$('aP').value||47)/100)),kN=Math.min(.99,Math.max(.01,(+$('aK').value||50)/100));
@@ -562,7 +769,7 @@ if(items.length){
 }
 if(!items.length){st.textContent='0 fee-adjusted arbs returned right now (try again during live games).';return;}
 st.textContent=items.length+' matched cross-venue arb(s) / low-hold(s) found!'+(d.cached?' (cached '+Math.round(d.cache_age_seconds||0)+'s)':'');
-window._arbItems=items.slice(0,20);
+window._arbItems=items.slice(0,20);ARB_BOARD=items.slice(0,25);rSp();
 list.innerHTML=window._arbItems.map(function(a,idx){
 var up=a.poly_url||a.url_poly||pUrl(a.polymarket_slug||a.poly_slug,''),uk=a.kalshi_url||a.url_kalshi||kUrl(a.kalshi_series||String(a.kalshi_ticker||'').split('-')[0],a.kalshi_ticker);
 var ttl=a.event_title||a.event||a.title||'Matched Event';
@@ -724,7 +931,7 @@ function checkInjuries(){
     var tot=+d.total_injuries||0,ks=+d.kill_switch_count||0,flag=String(d.overall_flag||'OK');
     var isKs=/KILL_SWITCH|OUT/i.test(flag)||ks>0;
     if(st)st.innerHTML='<strong>'+sp.toUpperCase()+'</strong>: '+tot+' injuries · <span class="b '+(isKs?'ba':'bg')+'">'+esc(flag)+' ('+ks+')</span>';
-    var arr=Array.isArray(d.kill_switches)?d.kill_switches:(Array.isArray(d.injuries)?d.injuries:[]);
+    var arr=Array.isArray(d.kill_switches)?d.kill_switches:(Array.isArray(d.injuries)?d.injuries:[]);arr.forEach(function(x){if(x.team)INJ_MAP[String(x.team).toLowerCase()]=String(x.player||'Player')+' OUT';});rSp();
     if(li)li.innerHTML=arr.length?arr.slice(0,8).map(function(x){
       var ftxt=x.flag||x.status||'OUT';
       return '<div class="row" style="justify-content:space-between;border-top:1px solid var(--l);padding-top:4px;font-size:11.5px"><span><strong>'+esc(x.player||'Player')+'</strong> <span class="mut">('+esc(x.team||'')+(x.position?' · '+esc(x.position):'')+')</span></span><span class="b ba">'+esc(x.status||'OUT')+(ftxt&&/KILL/i.test(ftxt)?' · KILL':'')+'</span></div>';
@@ -913,7 +1120,7 @@ document.querySelectorAll('.nbtn').forEach(function(b){b.onclick=function(){go(b
 $('oNav').onclick=function(){$('side').classList.add('on');$('bk').classList.add('on');};
 $('cNav').onclick=$('bk').onclick=function(){$('side').classList.remove('on');$('bk').classList.remove('on');};
 $('refBtn').onclick=function(){refLive();toast('Refreshing Azure proxy…');};
-$('spLoadBtn').onclick=loadSports;$('spQ').oninput=function(){spLim=20;rSp();};
+$('spLoadBtn').onclick=loadSports;if($('prLoadBtn'))$('prLoadBtn').onclick=function(){prTier='Player Props';loadProps();};$('spQ').oninput=function(){spLim=20;rSp();};
 $('crLoadBtn').onclick=loadCrEv;$('dipPct').oninput=rCr;
 ['aT','aP','aK','aReb','aMak'].forEach(function(i){$(i).oninput=cArb;$(i).onchange=cArb;});
 ['hS','hO','hP'].forEach(function(i){$(i).oninput=cHedge;});
@@ -930,7 +1137,7 @@ $('pxReset').onclick=function(){setPx('');$('pxInp').value=DEF_PX;refLive();toas
 $('csvBtn').onclick=function(){var csv='Date,Venue,Pick,EntryAsk,Spread,Fee,Close,CLV%,Stake,PnL,Status\n'+getLg().map(function(r){return [r.d,r.v,'"'+String(r.p).replace(/"/g,'""')+'"',r.ea,r.sp,r.fe,r.cl,clvPct(r.ea,r.cl),r.st,r.pl,r.s].join(',');}).join('\n');var a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);a.download='flatline_ledger.csv';a.click();};
 if($('injBtn'))$('injBtn').onclick=checkInjuries;if($('injClr'))$('injClr').onclick=function(){$('injBox').style.display='none';};if($('bkBtn'))$('bkBtn').onclick=checkBook;if($('fvBtn'))$('fvBtn').onclick=checkFairValue;if($('shBtn'))$('shBtn').onclick=loadSharpOdds;['fvA','fvB','fvM'].forEach(function(i){var el=$(i);if(el)el.oninput=function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');};});var _al=getAlRules();if($('alRoi'))$('alRoi').value=_al.min_net_roi_pct;if($('alDep'))$('alDep').value=_al.min_depth_usd;if($('alDip'))$('alDip').value=_al.min_dip_cents;if($('alSaveBtn'))$('alSaveBtn').onclick=saveAlRules;if($('alTestBtn'))$('alTestBtn').onclick=testAlerts;if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
 sr(rSp);sr(rGdSp);sr(cArb);sr(rCats);sr(function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');});sr(cHedge);sr(rCr);sr(cCrProj);sr(rCrSp);sr(rSt);sr(cSt);sr(rLg);
-setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}try{scanArbs();}catch(e){}try{loadCatalysts('');}catch(e){}try{loadSharpOdds();}catch(e){}},150);
+setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}try{scanArbs();}catch(e){}try{loadCatalysts('');}catch(e){}try{loadSharpOdds();}catch(e){}try{loadInventory();}catch(e){}try{loadProps();}catch(e){}},150);
 }
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
 })();

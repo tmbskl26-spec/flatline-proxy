@@ -1,5 +1,5 @@
 """
-FlatLine Pro — $0 Backend Upgrade Router v7 (proxy_upgrades_v7.py)
+FlatLine Pro — $0 Backend Upgrade Router v8 (proxy_upgrades_v8.py)
 Drop-in FastAPI APIRouter for tmbskl26-spec/flatline-proxy.
 
 Compliance & Guardrails:
@@ -835,6 +835,76 @@ def compute_kalshi_rate_limit_sleep(headers: Any, min_remaining: int = 2, max_sl
     return 0.5
 
 
+# ---------------------------------------------------------------------------
+# OddsJam-Calibrated Priority Scoring & Quarter-Kelly Sizing
+# ---------------------------------------------------------------------------
+
+def quarter_kelly_stake_pct(fair_prob: float, decimal_odds: float, fraction: float = 0.25, max_pct: float = 5.0) -> float:
+    """Compute fractional Kelly stake % of bankroll (capped at 5% per pro risk rules)."""
+    if fair_prob <= 0.0 or fair_prob >= 1.0 or decimal_odds <= 1.0:
+        return 0.0
+    b = decimal_odds - 1.0
+    q = 1.0 - fair_prob
+    full_kelly = (b * fair_prob - q) / b
+    if full_kelly <= 0.0:
+        return 0.0
+    return round(min(max_pct, full_kelly * fraction * 100.0), 2)
+
+
+def compute_priority_score(
+    kind: str,
+    net_roi_pct: Optional[float] = None,
+    ev_roi_pct: Optional[float] = None,
+    market_width_cents: Optional[float] = None,
+    liquidity_score: Optional[float] = None,
+    fill_risk_score: Optional[int] = None,
+    is_protected: bool = False,
+    injury_flag: Optional[str] = None,
+    volume: float = 0.0,
+) -> tuple[int, str]:
+    """
+    Rank opportunities 0-100 using pro +EV platform hierarchy:
+      P1_ARB (90-100)    > Confirmed arb after exact 2026 fees (net_roi_pct > 0)
+      P2_PLUS_EV (72-89) > Sharp devig +EV edge (ev_roi_pct >= 1.5%)
+      P3_LOW_HOLD (55-71)> Near-zero hold cross-venue line (-2.0% <= net_roi_pct <= 0%)
+      P4_PROP (35-54)    > Live single-game player prop (Kalshi v2)
+      P5_GAME (20-34)    > Open single-game ML/spread/total without active edge
+      P6_FUTURE (5-19)   > Season-long futures/leaders
+    """
+    kill = bool(injury_flag and "KILL_SWITCH" in injury_flag.upper())
+    width = float(market_width_cents) if market_width_cents is not None else 12.0
+    liq = float(liquidity_score) if liquidity_score is not None else 5.0
+    risk = int(fill_risk_score) if fill_risk_score is not None else 5
+
+    if net_roi_pct is not None and net_roi_pct > 0.0:
+        tier = "P1_ARB"
+        score = 90.0 + min(8.0, net_roi_pct * 1.4) + min(2.0, liq * 0.2) - max(0, risk - 5) * 0.8
+    elif ev_roi_pct is not None and ev_roi_pct >= 1.5:
+        tier = "P2_PLUS_EV"
+        width_bonus = 4.0 if width <= 4.0 else (2.0 if width <= 8.0 else -2.0)
+        score = 72.0 + min(12.0, ev_roi_pct * 1.6) + width_bonus
+    elif net_roi_pct is not None and -2.0 <= net_roi_pct <= 0.0:
+        tier = "P3_LOW_HOLD"
+        score = 55.0 + (2.0 + net_roi_pct) * 6.5 + min(3.0, liq * 0.3)
+    elif kind == "prop":
+        tier = "P4_PROP"
+        width_pts = 8.0 if width <= 4.0 else (5.0 if width <= 8.0 else (2.0 if width <= 15.0 else 0.0))
+        vol_pts = min(6.0, math.log1p(max(0.0, volume)) * 0.85)
+        prot_pts = 5.0 if is_protected else 0.0
+        score = 35.0 + width_pts + vol_pts + prot_pts
+    elif kind == "future":
+        tier = "P6_FUTURE"
+        score = 8.0 + min(10.0, liq * 1.0)
+    else:
+        tier = "P5_GAME"
+        width_pts = 6.0 if width <= 4.0 else (3.0 if width <= 8.0 else 0.0)
+        score = 22.0 + width_pts + min(6.0, liq * 0.6)
+
+    if kill:
+        score -= 30.0
+    return int(max(1, min(100, round(score)))), tier
+
+
 _ARBS_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
 _ARBS_CACHE_TTL_SECONDS = 20.0
 
@@ -1247,7 +1317,22 @@ async def scan_arbs(
                     else "kalshi"
                 )
 
+                hold_pct = round(-net_roi_pct, 2)
+                pm_sp = pm_stats.get("spread_cents")
+                ka_sp = ka_stats.get("spread_cents")
+                max_width = max([v for v in (pm_sp, ka_sp) if v is not None], default=None)
+                p_score, p_tier = compute_priority_score(
+                    kind="game",
+                    net_roi_pct=net_roi_pct,
+                    market_width_cents=max_width,
+                    liquidity_score=combined_liq,
+                    fill_risk_score=combined_risk,
+                )
                 opportunities.append({
+                    "priority_score": p_score,
+                    "priority_tier": p_tier,
+                    "hold_pct": hold_pct,
+                    "market_width_cents": max_width,
                     "category": cat,
                     "market_kind": pm.get("market_kind") or "moneyline_2way",
                     "line": pm.get("line"),
@@ -1272,7 +1357,7 @@ async def scan_arbs(
                     },
                 })
 
-    opportunities.sort(key=lambda x: x["net_roi_pct"], reverse=True)
+    opportunities.sort(key=lambda x: (x["priority_score"], x["net_roi_pct"]), reverse=True)
     scanned_by_category = {
         cat: {
             "polymarket_us": len(pm_by_cat[cat]),
@@ -1953,7 +2038,7 @@ async def upgrades_health() -> dict[str, Any]:
     rebate_active, rebate_note = get_pm_us_rebate_status()
     return {
         "ok": True,
-        "version": "v7",
+        "version": "v8",
         "execution_mode": EXECUTION_MODE,
         "kalshi_use_demo": KALSHI_USE_DEMO,
         "kalshi_orders_path": KALSHI_V2_ORDERS_PATH,
@@ -1963,3 +2048,369 @@ async def upgrades_health() -> dict[str, Any]:
         "odds_api_configured": bool(os.getenv("ODDS_API_KEY", "").strip()),
         "timestamp": int(time.time()),
     }
+
+
+# ---------------------------------------------------------------------------
+# UPGRADE 7: Kalshi v2 Single-Game Player Props (/props) & Sports Inventory
+# ---------------------------------------------------------------------------
+
+KALSHI_PROP_SERIES: dict[str, dict[str, list[str]]] = {
+    "nba": {
+        "pts": ["KXNBAPTS", "KXNBAPTSPROT"],
+        "reb": ["KXNBAREB", "KXNBAREBPROT"],
+        "ast": ["KXNBAAST", "KXNBAASTPROT"],
+        "3pt": ["KXNBA3PT", "KXNBA3PTPROT"],
+        "pra": ["KXNBAPRA", "KXNBAPRAPROT"],
+        "blk": ["KXNBABLK", "KXNBABLKPROT"],
+        "stl": ["KXNBASTL", "KXNBASTLPROT"],
+    },
+    "nfl": {
+        "passyds": ["KXNFLPASSYDS", "KXNFLPASSYDSPROT"],
+        "passtds": ["KXNFLPASSTDS", "KXNFLPASSTDSPROT"],
+        "passatt": ["KXNFLPASSATT"],
+        "passcomp": ["KXNFLPASSCOMP"],
+        "passint": ["KXNFLPASSINT", "KXNFLPASSINTPROT"],
+        "rshyds": ["KXNFLRSHYDS", "KXNFLRSHYDSPROT"],
+        "rshatt": ["KXNFLRSHATT"],
+        "recyds": ["KXNFLRECYDS", "KXNFLRECYDSPROT"],
+        "rec": ["KXNFLREC", "KXNFLRECPROT"],
+        "td": ["KXNFLTD", "KXNFLTDPROT"],
+        "firsttd": ["KXNFLFIRSTTD"],
+        "fg": ["KXNFLFG"],
+    },
+    "nhl": {
+        "pts": ["KXNHLPTS"],
+        "goal": ["KXNHLGOAL"],
+        "ast": ["KXNHLAST"],
+        "save": ["KXNHLSAVE"],
+    },
+}
+
+_PRECISE_PROP_SERIES = {"nba": ["KXNBATOTALPRECISE"], "nfl": ["KXNFLPASSYDSPRECISE"]}
+
+_PROPS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_PROPS_TTL_SECONDS = 60.0
+
+_INVENTORY_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_INVENTORY_TTL_SECONDS = 120.0
+
+_ESPN_INJURY_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
+_ESPN_INJURY_TTL_SECONDS = 180.0
+
+
+def _parse_prop_subtitle(sub: str, title: str) -> tuple[str, Optional[float]]:
+    """Parse Kalshi prop yes_sub_title like 'Onyeka Okongwu: 10+' -> ('Onyeka Okongwu', 10.0)."""
+    text = (sub or title or "").strip()
+    m = re.match(r"^([^:]+):\s*(\d+(?:\.\d+)?)\+?", text)
+    if m:
+        return m.group(1).strip(), float(m.group(2))
+    return text, None
+
+
+async def _get_espn_injury_map(client: httpx.AsyncClient, sport: str) -> dict[str, str]:
+    """Return {player_name_lower: flag} cached 3 minutes to keep /props fast."""
+    now_ts = time.monotonic()
+    cached = _ESPN_INJURY_CACHE.get(sport)
+    if cached and (now_ts - cached[0]) < _ESPN_INJURY_TTL_SECONDS:
+        return cached[1]
+    path = ESPN_SPORT_PATHS.get(sport)
+    if not path:
+        return {}
+    mapping: dict[str, str] = {}
+    try:
+        resp = await client.get(f"{ESPN_BASE}/{path}/injuries")
+        if resp.status_code == 200:
+            for tb in (resp.json().get("injuries") or []):
+                for inj in (tb.get("injuries") or []):
+                    name = str((inj.get("athlete") or {}).get("displayName") or "").strip().lower()
+                    status_l = str(inj.get("status") or "").strip().lower()
+                    if not name:
+                        continue
+                    if any(k in status_l for k in INJURY_KILL_STATUSES):
+                        mapping[name] = "KILL_SWITCH: DO NOT BUY DIP"
+                    elif any(k in status_l for k in INJURY_WARN_STATUSES):
+                        mapping[name] = "CAUTION: MONITOR PRE-TIP"
+    except Exception:
+        pass
+    _ESPN_INJURY_CACHE[sport] = (now_ts, mapping)
+    return mapping
+
+
+@router.get("/props")
+async def get_player_props(
+    sport: Literal["all", "nba", "nfl", "nhl"] = Query("all"),
+    stat: str = Query("all", description="all|pts|reb|ast|3pt|pra|blk|stl|passyds|passtds|rshyds|recyds|rec|td|firsttd|fg|goal|save"),
+    limit: int = Query(100, ge=5, le=300),
+    include_precise: bool = Query(False),
+) -> dict[str, Any]:
+    """
+    Live Kalshi v2 single-game player props ranked by OddsJam-style priority score (0-100).
+    Uses Semaphore(2) + 0.18s spacing + X-RateLimit-* pacing + 60s TTL cache.
+    """
+    stat_key = stat.strip().lower()
+    cache_key = f"{sport}|{stat_key}|{limit}|{include_precise}"
+    now_ts = time.monotonic()
+    cached = _PROPS_CACHE.get(cache_key)
+    if cached and (now_ts - cached[0]) < _PROPS_TTL_SECONDS:
+        hit = dict(cached[1])
+        hit["cached"] = True
+        hit["cache_age_seconds"] = round(now_ts - cached[0], 1)
+        return hit
+
+    target_sports = ["nba", "nfl", "nhl"] if sport == "all" else [sport]
+    jobs: list[tuple[str, str, str]] = []
+    for sp in target_sports:
+        stat_map = KALSHI_PROP_SERIES.get(sp, {})
+        for st_name, series_list in stat_map.items():
+            if stat_key != "all" and st_name != stat_key:
+                continue
+            for st_ticker in series_list:
+                jobs.append((sp, st_name, st_ticker))
+        if include_precise and stat_key == "all":
+            for st_ticker in _PRECISE_PROP_SERIES.get(sp, []):
+                jobs.append((sp, "precise", st_ticker))
+
+    if not jobs:
+        return {
+            "cached": False,
+            "sport": sport,
+            "stat": stat_key,
+            "count": 0,
+            "props": [],
+            "errors": {},
+            "note": f"No Kalshi v2 player-prop series matched sport={sport}, stat={stat_key}.",
+            "timestamp": int(time.time()),
+        }
+
+    ka_sem = asyncio.Semaphore(2)
+    errors: dict[str, str] = {}
+    props: list[dict[str, Any]] = []
+
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+        # Cross-check live ESPN injury flags per league in parallel
+        inj_maps_list = await asyncio.gather(*[_get_espn_injury_map(client, sp) for sp in target_sports])
+        inj_maps = dict(zip(target_sports, inj_maps_list))
+
+        async def _fetch_prop_series(sp: str, st_name: str, st_ticker: str) -> tuple[str, str, str, Any]:
+            url = f"{KALSHI_PROD_READ_BASE}/events"
+            params = {
+                "status": "open",
+                "with_nested_markets": "true",
+                "series_ticker": st_ticker,
+                "limit": 12,
+            }
+            async with ka_sem:
+                await asyncio.sleep(0.18)
+                try:
+                    resp = await client.get(url, params=params)
+                    pace_s = compute_kalshi_rate_limit_sleep(resp.headers)
+                    if pace_s > 0:
+                        await asyncio.sleep(pace_s)
+                    if resp.status_code == 429:
+                        await asyncio.sleep(0.75)
+                        resp = await client.get(url, params=params)
+                    return sp, st_name, st_ticker, resp
+                except Exception as exc:
+                    return sp, st_name, st_ticker, exc
+
+        results = await asyncio.gather(*[_fetch_prop_series(sp, st_n, tk) for sp, st_n, tk in jobs])
+
+    for sp, st_name, st_ticker, resp in results:
+        if isinstance(resp, Exception):
+            errors[st_ticker] = str(resp)
+            continue
+        if resp.status_code != 200:
+            errors[st_ticker] = f"HTTP {resp.status_code}"
+            continue
+        is_prot = st_ticker.endswith("PROT")
+        inj_map = inj_maps.get(sp, {})
+        for ev in (resp.json().get("events") or []):
+            ev_ticker = str(ev.get("event_ticker") or "")
+            ev_title = str(ev.get("title") or "")
+            if is_blocked_combo(ev_ticker, ev_title):
+                continue
+            for m in (ev.get("markets") or []):
+                m_status = str(m.get("status") or "").lower()
+                if m_status and m_status not in {"open", "active"}:
+                    continue
+                ticker = str(m.get("ticker") or "")
+                if not ticker or is_blocked_combo(ticker):
+                    continue
+                sub = str(m.get("yes_sub_title") or "")
+                title = str(m.get("title") or ev_title)
+                player, line = _parse_prop_subtitle(sub, title)
+
+                raw_bid = m.get("yes_bid_dollars") if m.get("yes_bid_dollars") is not None else m.get("yes_bid")
+                raw_ask = m.get("yes_ask_dollars") if m.get("yes_ask_dollars") is not None else m.get("yes_ask")
+                yes_bid = _to_price_prob(raw_bid) if raw_bid is not None else None
+                yes_ask = _to_price_prob(raw_ask) if raw_ask is not None else None
+                spread_cents = (
+                    round((yes_ask - yes_bid) * 100.0, 1)
+                    if (yes_bid is not None and yes_ask is not None and yes_ask >= yes_bid and yes_ask > 0)
+                    else None
+                )
+                volume = float(m.get("volume_fp") if m.get("volume_fp") is not None else (m.get("volume") or 0.0))
+                oi = float(m.get("open_interest_fp") if m.get("open_interest_fp") is not None else (m.get("open_interest") or 0.0))
+                inj_flag = inj_map.get(player.lower(), "CLEAR")
+
+                p_score, p_tier = compute_priority_score(
+                    kind="prop",
+                    market_width_cents=spread_cents,
+                    is_protected=is_prot,
+                    injury_flag=inj_flag,
+                    volume=max(volume, oi),
+                )
+                props.append({
+                    "priority_score": p_score,
+                    "priority_tier": p_tier,
+                    "sport": sp,
+                    "stat": st_name,
+                    "series_ticker": st_ticker,
+                    "event_ticker": ev_ticker,
+                    "event_title": ev_title,
+                    "ticker": ticker,
+                    "player": player,
+                    "line": line,
+                    "side": "yes",
+                    "yes_bid": yes_bid,
+                    "yes_ask": yes_ask,
+                    "market_width_cents": spread_cents,
+                    "volume": round(volume, 2),
+                    "open_interest": round(oi, 2),
+                    "is_protected": is_prot,
+                    "injury_flag": inj_flag,
+                    "venue": "kalshi",
+                })
+
+    props.sort(key=lambda x: (x["priority_score"], x["volume"]), reverse=True)
+    trimmed = props[:limit]
+    payload = {
+        "cached": False,
+        "cache_age_seconds": 0.0,
+        "ttl_seconds": int(_PROPS_TTL_SECONDS),
+        "execution_mode": EXECUTION_MODE,
+        "sport": sport,
+        "stat": stat_key,
+        "include_precise": include_precise,
+        "total_scanned": len(props),
+        "count": len(trimmed),
+        "props": trimmed,
+        "errors": errors,
+        "timestamp": int(time.time()),
+    }
+    _PROPS_CACHE[cache_key] = (time.monotonic(), payload)
+    return payload
+
+
+@router.get("/sports/inventory")
+async def sports_inventory() -> dict[str, Any]:
+    """
+    Live open event & market counts across Kalshi v2 (games, spreads/totals,
+    player props by league) and Polymarket US (aec, atc, asc, tsc, astatc, aachc, tec, aqc).
+    Cached 120s.
+    """
+    now_ts = time.monotonic()
+    cached = _INVENTORY_CACHE.get("inv")
+    if cached and (now_ts - cached[0]) < _INVENTORY_TTL_SECONDS:
+        hit = dict(cached[1])
+        hit["cached"] = True
+        hit["cache_age_seconds"] = round(now_ts - cached[0], 1)
+        return hit
+
+    errors: dict[str, str] = {}
+    ka_counts: dict[str, dict[str, int]] = {
+        "games": {"events": 0, "markets": 0},
+        "spreads_totals": {"events": 0, "markets": 0},
+        "props_nba": {"events": 0, "markets": 0},
+        "props_nfl": {"events": 0, "markets": 0},
+        "props_nhl": {"events": 0, "markets": 0},
+    }
+    pm_prefixes: dict[str, int] = {k: 0 for k in ("aec", "atc", "asc", "tsc", "astatc", "aachc", "tec", "aqc")}
+    pm_events_count = 0
+    pm_markets_count = 0
+
+    ka_sem = asyncio.Semaphore(2)
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+        # Paginate Polymarket US open sports events (up to 4 pages * 200 = 800 events)
+        seen_pm: set[str] = set()
+        for offset in range(0, 800, 200):
+            try:
+                r = await client.get(
+                    f"{POLYMARKET_US_BASE}/events",
+                    params={"active": "true", "closed": "false", "limit": 200, "offset": offset},
+                )
+                if r.status_code != 200:
+                    errors[f"pm_offset_{offset}"] = f"HTTP {r.status_code}"
+                    break
+                evs = r.json().get("events") or []
+                if not evs:
+                    break
+                for ev in evs:
+                    slug = str(ev.get("slug") or "")
+                    if not slug or slug in seen_pm:
+                        continue
+                    seen_pm.add(slug)
+                    if str(ev.get("category") or "").lower() != "sports":
+                        continue
+                    pm_events_count += 1
+                    for m in (ev.get("markets") or []):
+                        mslug = str(m.get("slug") or "").lower()
+                        if not mslug or is_blocked_combo(mslug):
+                            continue
+                        pm_markets_count += 1
+                        pfx = mslug.split("-")[0]
+                        if pfx in pm_prefixes:
+                            pm_prefixes[pfx] += 1
+            except Exception as exc:
+                errors[f"pm_offset_{offset}"] = str(exc)
+                break
+
+        # Sample key Kalshi v2 groups cleanly behind Semaphore(2)
+        group_series: list[tuple[str, str]] = (
+            [("games", s) for s in KALSHI_SERIES_BY_CATEGORY["sports"][:7]]
+            + [("spreads_totals", s) for s in list(KALSHI_SPREAD_TOTAL_SERIES.keys())[:6]]
+            + [("props_nba", s) for s in ("KXNBAPTS", "KXNBAREB", "KXNBAAST", "KXNBA3PT", "KXNBAPRA")]
+            + [("props_nfl", s) for s in ("KXNFLPASSYDS", "KXNFLRSHYDS", "KXNFLRECYDS", "KXNFLTD", "KXNFLREC")]
+            + [("props_nhl", s) for s in ("KXNHLPTS", "KXNHLGOAL", "KXNHLAST", "KXNHLSAVE")]
+        )
+
+        async def _count_series(group: str, st: str) -> tuple[str, str, int, int, Optional[str]]:
+            async with ka_sem:
+                await asyncio.sleep(0.18)
+                try:
+                    r = await client.get(
+                        f"{KALSHI_PROD_READ_BASE}/events",
+                        params={"status": "open", "with_nested_markets": "true", "series_ticker": st, "limit": 25},
+                    )
+                    if r.status_code != 200:
+                        return group, st, 0, 0, f"HTTP {r.status_code}"
+                    evs = r.json().get("events") or []
+                    return group, st, len(evs), sum(len(e.get("markets") or []) for e in evs), None
+                except Exception as exc:
+                    return group, st, 0, 0, str(exc)
+
+        counts = await asyncio.gather(*[_count_series(g, s) for g, s in group_series])
+        for g, st, ev_n, mk_n, err in counts:
+            if err:
+                errors[f"ka_{st}"] = err
+                continue
+            ka_counts[g]["events"] += ev_n
+            ka_counts[g]["markets"] += mk_n
+
+    payload = {
+        "cached": False,
+        "cache_age_seconds": 0.0,
+        "ttl_seconds": int(_INVENTORY_TTL_SECONDS),
+        "kalshi": ka_counts,
+        "polymarket_us": {
+            "sports_events": pm_events_count,
+            "sports_markets": pm_markets_count,
+            "market_prefixes": pm_prefixes,
+            "single_game_player_props_available": False,
+            "note": "Polymarket US lists season-long leaders/totals broadly; single-game player props are primarily on Kalshi v2.",
+        },
+        "errors": errors,
+        "timestamp": int(time.time()),
+    }
+    _INVENTORY_CACHE["inv"] = (time.monotonic(), payload)
+    return payload
