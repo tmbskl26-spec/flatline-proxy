@@ -2706,7 +2706,7 @@ async def get_extended_arbs(include_leaders: bool = Query(True)) -> dict[str, An
             if len(leader_pairs) >= 50:
                 break
 
-    rebate_active, rebate_note = is_pm_us_rebate_active()
+    rebate_active, rebate_note = get_pm_us_rebate_status()
     payload = {
         "cached": False,
         "cache_age_seconds": 0.0,
