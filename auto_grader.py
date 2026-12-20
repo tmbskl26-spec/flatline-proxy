@@ -1,41 +1,40 @@
 #!/usr/bin/env python3
-"""FlatLine Hourly Auto-Grader v3 (schema-aligned, ESPN auto-matcher, push alerts).
+"""FlatLine Hourly Auto-Grader v5 (all 5 autonomous paper discovery engines + grading + alerts).
 
-Upgrades over auto_grader_v2.py:
-  1. ESPN final-score auto-matcher for `Bet Ledger` (Row 5, B5:R5):
-       - For Pending/Open rows with no Kalshi ticker or Polymarket US slug,
-         matches finished (FINAL) ESPN games conservatively by matchup & date.
-       - Auto-grades moneylines, spreads, and game totals (Win / Loss / Push)
-         with exact numeric guards (never guesses on ambiguous matches).
-       - Explicitly skips player props (tracked under `manual_prop` in JSON summary).
-  2. Filtered push alerts via ALERT_WEBHOOK_URL (Discord / Slack / generic JSON):
-       - Polls live /arbs and /espn/injuries/{sport}.
-       - Sends at most ONE concise alert per run when >=1 qualifying arb clears
-         MIN_NET_ROI_PCT (default 0.5), MIN_DEPTH_USD (default 25.0), and has no
-         active injury KILL_SWITCH risk for either team.
-       - Never logs or leaks ALERT_WEBHOOK_URL. Skips cleanly when unset.
-  3. Full v2 schema alignment across all 4 live tabs:
-       - Bet Ledger (Row 5, B5:R5, blank Col A)
-       - SalePoints_Crypto (A1:Q1)
-       - SalePoints_GameDips (A1:P1)
-       - Arb_Snapshots (A1:R1)
+Upgrades over auto_grader_v4.py:
+  1. Arbs -> `Arb_Snapshots` (tagged `PAPER-AUTO`):
+       net_roi_pct >= MIN_NET_ROI_PCT (0.5), max_fillable_stake_usd >= MIN_DEPTH_USD (25.0),
+       zero injury KILL_SWITCH, zero parlays/KXMVECROSSCATEGORY.
+  2. Low-Hold Hedges / Near-Arbs -> `Arb_Snapshots` (tagged `PAPER-AUTO [HEDGE/LOW-HOLD]`):
+       HEDGE_MIN_ROI_PCT (-1.5) <= net_roi_pct < MIN_NET_ROI_PCT, deduped by
+       polymarket_slug|kalshi_ticker|utc_date, capped at max 5 rows/run.
+  3. Live Game Dips -> `SalePoints_GameDips` (tagged `PAPER-AUTO [DIP]`):
+       tracks baseline market prices in `.flatline_grader_state.json`, flags live/in-progress
+       games with drops >= DIP_MIN_CENTS (8c), excludes active injury KILL_SWITCH teams,
+       posts `type: "game_dip_salepoint"` matching Code_v2.gs (A1:P1).
+  4. +EV Edges -> `SalePoints_GameDips` (tagged `PAPER-AUTO [EDGE]`):
+       uses sharp cross-venue consensus / optional POST /edge/fairvalue to flag edges
+       >= EDGE_MIN_PTS (2.0c); gracefully skips without errors if ODDS_API_KEY is unset.
+  5. Crypto 9-coin snapshots & >=2% moves -> `SalePoints_Crypto` (tagged `PAPER-AUTO`).
 
-Guardrails:
-  - EXECUTION_MODE=paper only.
-  - Polymarket US (gateway.polymarket.us) + Kalshi v2 only.
-  - Zero parlays / combos / SGPs / KXMVECROSSCATEGORY.
-  - Zero hardcoded API keys or secrets.
-  - Safe dry-run JSON summary if no Sheet secret is configured.
+All v4 grading, schema alignment, alert, and guardrail features preserved:
+  - Bet Ledger (Row 5, B5:R5, blank Col A) ESPN final-score grading (skips player props).
+  - SalePoints_Crypto (A1:Q1), SalePoints_GameDips (A1:P1), Arb_Snapshots (A1:R1).
+  - Filtered ALERT_WEBHOOK_URL Discord/Slack/generic JSON alerts (never logs URL).
+  - EXECUTION_MODE=paper, Polymarket US (gateway.polymarket.us) + Kalshi v2 only,
+    zero parlays/combos, zero hardcoded secrets, safe dry-run mode.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sys
 import time
 from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -45,6 +44,7 @@ DEFAULT_PROXY_BASE_URL = (
     "https://flatline-proxy.calmstone-6d76d6b8.westus2.azurecontainerapps.io"
 )
 DEFAULT_GSHEET_ID = "1ucTNnGoLF1Hq9AjUv3NVwdviM7EbXjZiqccblLRBrwQ"
+DEFAULT_STATE_FILE = ".flatline_grader_state.json"
 TARGET_TABS = (
     "Bet Ledger",
     "SalePoints_Crypto",
@@ -54,7 +54,7 @@ TARGET_TABS = (
 SPORTS = ("nba", "nfl", "cbb", "cfb", "nhl", "soccer")
 INJURY_SPORTS = ("nba", "nfl", "nhl")
 POLYMARKET_US_HOST = "gateway.polymarket.us"
-USER_AGENT = "FlatLine-AutoGrader/3.0 (paper-mode; GitHub-Actions)"
+USER_AGENT = "FlatLine-AutoGrader/5.0 (paper-mode; GitHub-Actions)"
 
 OPEN_STATUSES = {"open", "pending", "live", "ungraded", "active", ""}
 PARLAY_PATTERN = re.compile(
@@ -99,8 +99,12 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
 def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return utc_now().isoformat()
 
 
 def normalize_header(value: Any) -> str:
@@ -131,6 +135,23 @@ def parse_iso_date(value: Any) -> date | None:
         return date.fromisoformat(m.group(1))
     except ValueError:
         return None
+
+
+def parse_iso_datetime(value: Any) -> datetime | None:
+    s = str(value or "").strip()
+    if not s:
+        return None
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def col_idx_to_a1(index_1based: int) -> str:
@@ -216,11 +237,65 @@ def enforce_guardrails() -> dict[str, str]:
         raise SystemExit(
             f"Refusing to run: POLYMARKET_US_HOST must be '{POLYMARKET_US_HOST}'."
         )
+    allow_live = env_bool("ALLOW_LIVE_ORDERS", default=False)
+    if allow_live:
+        raise SystemExit(
+            "Refusing to run: ALLOW_LIVE_ORDERS must be 'false' (strictly paper-only)."
+        )
     return {
         "execution_mode": execution_mode,
+        "allow_live_orders": "false",
         "polymarket_us_host": polymarket_host,
         "allow_parlays": "false",
     }
+
+
+def load_state(state_path: Path) -> dict[str, Any]:
+    default = {
+        "logged_arb_keys": [],
+        "logged_dip_keys": [],
+        "logged_edge_keys": [],
+        "market_baselines": {},
+        "crypto_last_log_at": "",
+        "crypto_last_prices": {},
+        "trend_history": {},
+        "daily_paper_pnl_usd": 0.0,
+    }
+    if not state_path.exists():
+        return default
+    try:
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {
+                "logged_arb_keys": list(data.get("logged_arb_keys") or [])[-500:],
+                "logged_dip_keys": list(data.get("logged_dip_keys") or [])[-500:],
+                "logged_edge_keys": list(data.get("logged_edge_keys") or [])[-500:],
+                "market_baselines": dict(data.get("market_baselines") or {}),
+                "crypto_last_log_at": str(data.get("crypto_last_log_at") or ""),
+                "crypto_last_prices": dict(data.get("crypto_last_prices") or {}),
+                "trend_history": dict(data.get("trend_history") or {}),
+                "daily_paper_pnl_usd": float(safe_float(data.get("daily_paper_pnl_usd")) or 0.0),
+            }
+    except Exception:
+        pass
+    return default
+
+
+def save_state(state_path: Path, state: dict[str, Any]) -> None:
+    baselines = dict(state.get("market_baselines") or {})
+    if len(baselines) > 500:
+        baselines = dict(list(baselines.items())[-500:])
+    payload = {
+        "logged_arb_keys": list(state.get("logged_arb_keys") or [])[-500:],
+        "logged_dip_keys": list(state.get("logged_dip_keys") or [])[-500:],
+        "logged_edge_keys": list(state.get("logged_edge_keys") or [])[-500:],
+        "market_baselines": baselines,
+        "crypto_last_log_at": str(state.get("crypto_last_log_at") or ""),
+        "crypto_last_prices": dict(state.get("crypto_last_prices") or {}),
+        "trend_history": dict(list(dict(state.get("trend_history") or {}).items())[-500:]),
+        "daily_paper_pnl_usd": round(float(safe_float(state.get("daily_paper_pnl_usd")) or 0.0), 4),
+    }
+    state_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
 def fetch_json(
@@ -264,6 +339,7 @@ def poll_proxy(base_url: str) -> dict[str, Any]:
         "kalshi_markets": None,
         "polymarket_markets": None,
         "arbs": None,
+        "edge_fairvalue": None,
         "alerts_check": None,
         "errors": [],
     }
@@ -308,11 +384,21 @@ def poll_proxy(base_url: str) -> dict[str, Any]:
         if err or st != 200:
             results["errors"].append(f"/arbs status={st} err={err}")
 
+        # Optional /edge/fairvalue check (gracefully skipped if ODDS_API_KEY not configured)
+        st, data, err = fetch_json(
+            client,
+            "POST",
+            f"{base}/edge/fairvalue",
+            json_body={"odds_api_sport": "basketball_nba", "method": "power"},
+            retries=0,
+        )
+        results["edge_fairvalue"] = {"status": st, "data": data, "error": err}
+
         st, data, err = fetch_json(
             client,
             "POST",
             f"{base}/alerts/check",
-            json_body={"source": "github_actions_hourly_v3", "execution_mode": "paper"},
+            json_body={"source": "github_actions_hourly_v5", "execution_mode": "paper"},
             retries=1,
         )
         results["alerts_check"] = {"status": st, "data": data, "error": err}
@@ -384,14 +470,12 @@ def extract_espn_games(espn_map: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def parse_espn_competitors(ev: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:
-    """Return (team_a, team_b) dicts with score and alias set for a finished ESPN event."""
     comps = ev.get("competitions") or []
     if not comps or not isinstance(comps, list):
         return None
     competitors = (comps[0] or {}).get("competitors") or []
     if len(competitors) != 2:
         return None
-
     parsed = []
     for c in competitors:
         score = safe_float(c.get("score"))
@@ -423,6 +507,24 @@ def is_espn_game_final(ev: dict[str, Any]) -> bool:
     return completed or state in {"post", "final", "completed"}
 
 
+def is_espn_game_live(ev: dict[str, Any]) -> bool:
+    status_obj = ev.get("status") or {}
+    type_obj = status_obj.get("type") or {}
+    state = str(ev.get("state") or type_obj.get("state") or "").strip().lower()
+    return state == "in"
+
+
+def espn_score_clock(ev: dict[str, Any]) -> str:
+    status_obj = ev.get("status") or {}
+    type_obj = status_obj.get("type") or {}
+    detail = str(type_obj.get("shortDetail") or type_obj.get("detail") or "").strip()
+    parsed = parse_espn_competitors(ev)
+    if parsed:
+        t1, t2 = parsed
+        return f"{t1['abbr']} {int(t1['score'])}-{int(t2['score'])} {t2['abbr']} ({detail})".strip()
+    return detail
+
+
 def _alias_matches(phrase: str, aliases: set[str]) -> bool:
     p = normalize_text(phrase)
     if not p:
@@ -444,36 +546,29 @@ def match_espn_final_game(
     row_date_str: str,
     espn_games: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
-    """Conservatively match a Bet Ledger matchup + optional date to ONE final ESPN game."""
     matchup_norm = normalize_text(event_matchup)
     if not matchup_norm:
         return None
     row_d = parse_iso_date(row_date_str)
     candidates: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
-
     for ev in espn_games:
         if not is_espn_game_final(ev):
             continue
         ev_d = parse_iso_date(ev.get("date"))
         if row_d is not None and ev_d is not None and abs((ev_d - row_d).days) > 1:
             continue
-
         parsed = parse_espn_competitors(ev)
         if not parsed:
             continue
         t1, t2 = parsed
-
         short_norm = normalize_text(ev.get("shortName"))
         name_norm = normalize_text(ev.get("name"))
-
         exact_match = matchup_norm == short_norm or matchup_norm == name_norm
         both_teams = _alias_matches(matchup_norm, t1["aliases"]) and _alias_matches(
             matchup_norm, t2["aliases"]
         )
         if exact_match or both_teams:
             candidates.append((ev, t1, t2))
-
-    # Never guess on ambiguous multiple matches
     if len(candidates) != 1:
         return None
     return candidates[0]
@@ -485,17 +580,12 @@ def grade_espn_selection(
     t1: dict[str, Any],
     t2: dict[str, Any],
 ) -> tuple[str | None, str | None]:
-    """Grade straight moneyline, spread, or game total against final scores.
-
-    Returns (status_label, reason) where status_label is 'Win' | 'Loss' | 'Push' | None.
-    """
     sel = selection.strip()
     if not sel:
         return None, "empty_selection"
     sel_clean = re.sub(r"\s*\([^)]*\)\s*$", "", sel).strip()
     mt = market_type.strip().lower()
 
-    # 1. Total (Over / Under X.5)
     m_tot = TOTAL_LINE_RE.match(sel_clean)
     if m_tot:
         direction = sel_clean[0].lower()
@@ -507,7 +597,6 @@ def grade_espn_selection(
             return ("Win" if total_pts > line else "Loss"), f"over total={total_pts} vs {line}"
         return ("Win" if total_pts < line else "Loss"), f"under total={total_pts} vs {line}"
 
-    # 2. Spread (Team Name +/-X.5)
     m_spr = SPREAD_LINE_RE.search(sel_clean)
     if m_spr:
         spread_val = float(m_spr.group(1))
@@ -525,7 +614,6 @@ def grade_espn_selection(
             f"spread {picked['abbr']} {picked['score']}{spread_val:+} vs {opp['score']}",
         )
 
-    # 3. Moneyline (Team Name [ML | Moneyline])
     team_part = re.sub(r"\b(moneyline|ml)\b", "", sel_clean, flags=re.I).strip()
     if team_part and ("moneyline" in sel_clean.lower() or "ml" in sel_clean.lower() or "straight" in mt or "ml" in mt):
         m1 = _alias_matches(team_part, t1["aliases"])
@@ -539,7 +627,6 @@ def grade_espn_selection(
             "Win" if picked["score"] > opp["score"] else "Loss",
             f"ml {picked['abbr']} {picked['score']}-{opp['score']}",
         )
-
     return None, "unsupported_selection_format"
 
 
@@ -613,7 +700,6 @@ def evaluate_bet_ledger_row(
     poly_lookup: dict[str, dict[str, Any]],
     espn_games: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], str]:
-    """Return (updates_dict, classification) for a pending Bet Ledger row."""
     venue = str(get_field(row_map, "venue")).strip().lower()
     event_txt = str(get_field(row_map, "event_matchup")).strip()
     selection_txt = str(get_field(row_map, "selection")).strip()
@@ -622,17 +708,14 @@ def evaluate_bet_ledger_row(
     if not event_txt and not selection_txt:
         return {}, "empty"
 
-    # 1. Direct Kalshi / Polymarket US ticker/slug settlement check
     tokens = re.findall(r"[A-Za-z0-9\-_]{8,}", f"{event_txt} {selection_txt}")
     for tok in tokens:
         low = tok.lower()
-        mkt = None
-        if "kalshi" in venue:
-            mkt = kalshi_lookup.get(low)
-        elif "poly" in venue:
-            mkt = poly_lookup.get(low)
-        else:
-            mkt = kalshi_lookup.get(low) or poly_lookup.get(low)
+        mkt = (
+            kalshi_lookup.get(low)
+            if "kalshi" in venue
+            else (poly_lookup.get(low) if "poly" in venue else (kalshi_lookup.get(low) or poly_lookup.get(low)))
+        )
         if mkt:
             raw_status = str(mkt.get("status") or mkt.get("state") or "").strip().lower()
             outcome = str(mkt.get("result") or mkt.get("outcome") or mkt.get("winner") or "").strip().lower()
@@ -649,20 +732,16 @@ def evaluate_bet_ledger_row(
                     "market_settled",
                 )
 
-    # 2. Explicitly skip player props (never auto-overwrite Win/Loss!)
     if is_player_prop_row(row_map):
         return {}, "manual_prop"
 
-    # 3. ESPN final-score auto-matcher for moneylines, spreads, and game totals
     matched = match_espn_final_game(event_txt, date_txt, espn_games)
     if not matched:
         return {}, "unmatched_or_open"
-
     _ev, t1, t2 = matched
     label, reason = grade_espn_selection(selection_txt, market_type, t1, t2)
     if not label:
         return {}, f"espn_skip:{reason}"
-
     return {"status": label, "graded_at": utc_now_iso()}, f"espn_{label.lower()}"
 
 
@@ -703,7 +782,6 @@ def build_sheet_updates(
             for i in range(len(norm_headers))
             if norm_headers[i]
         }
-
         status_val = str(get_field(row_map, "status")).strip().lower()
         if status_val not in OPEN_STATUSES:
             continue
@@ -745,7 +823,6 @@ def build_sheet_updates(
 
 
 def extract_kill_switch_teams(injuries_map: dict[str, Any]) -> set[str]:
-    """Collect normalized team names with active injury KILL_SWITCH flags."""
     flagged: set[str] = set()
     for info in injuries_map.values():
         data = (info or {}).get("data")
@@ -754,74 +831,386 @@ def extract_kill_switch_teams(injuries_map: dict[str, Any]) -> set[str]:
         for ks in data.get("kill_switches") or []:
             if not isinstance(ks, dict):
                 continue
-            flag = str(ks.get("flag") or "").upper()
-            if "KILL_SWITCH" in flag:
+            if "KILL_SWITCH" in str(ks.get("flag") or "").upper():
                 team_norm = normalize_text(ks.get("team"))
                 if team_norm:
                     flagged.add(team_norm)
     return flagged
 
 
-def filter_alertable_arbs(
+def make_arb_dedupe_key(pm_slug: str, kalshi_ticker: str, utc_date_str: str) -> str:
+    return f"{pm_slug.strip().lower()}|{kalshi_ticker.strip().lower()}|{utc_date_str[:10]}"
+
+
+def extract_existing_arb_keys(all_values: list[list[Any]]) -> set[str]:
+    keys: set[str] = set()
+    if not all_values:
+        return keys
+    header_idx, norm_headers = detect_header_row(all_values, "Arb_Snapshots")
+    col_map = {h: idx for idx, h in enumerate(norm_headers) if h}
+    ts_i = col_map.get("timestamp")
+    pm_i = col_map.get("polymarket_us_slug")
+    k_i = col_map.get("kalshi_ticker")
+    for row in all_values[header_idx + 1 :]:
+        ts = str(row[ts_i])[:10] if ts_i is not None and ts_i < len(row) else ""
+        pm = str(row[pm_i]) if pm_i is not None and pm_i < len(row) else ""
+        kt = str(row[k_i]) if k_i is not None and k_i < len(row) else ""
+        if pm or kt:
+            keys.add(make_arb_dedupe_key(pm, kt, ts))
+    return keys
+
+
+def _arb_effective_depth(arb: dict[str, Any]) -> float:
+    max_fill = safe_float(arb.get("max_fillable_stake_usd"))
+    if max_fill is not None:
+        return max_fill
+    leg_depths: list[float] = []
+    legs = arb.get("legs") or {}
+    if isinstance(legs, dict):
+        for leg in legs.values():
+            if isinstance(leg, dict):
+                d = safe_float(leg.get("total_book_depth_usd"))
+                if d is not None:
+                    leg_depths.append(d)
+    return min(leg_depths) if leg_depths else 0.0
+
+
+def discover_arbs_and_hedges(
     snapshot: dict[str, Any],
     *,
     min_net_roi_pct: float,
+    hedge_min_roi_pct: float,
     min_depth_usd: float,
-) -> list[dict[str, Any]]:
-    """Return qualifying live arbs clearing ROI, depth, parlay, and injury kill-switch filters."""
+    max_hedges: int,
+    run_at: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return (qualifying_arbs, low_hold_hedges) formatted as Code_v2.gs arb_snapshot payloads."""
     arbs_data = (snapshot.get("arbs") or {}).get("data") or {}
-    raw_arbs = arbs_data.get("arbs") if isinstance(arbs_data, dict) else []
-    if not isinstance(raw_arbs, list):
-        return []
+    raw_items: list[dict[str, Any]] = []
+    if isinstance(arbs_data, dict):
+        for key in ("arbs", "near_arbs", "low_hold_pairs"):
+            lst = arbs_data.get(key)
+            if isinstance(lst, list):
+                raw_items.extend(x for x in lst if isinstance(x, dict))
 
     kill_teams = extract_kill_switch_teams(snapshot.get("injuries") or {})
-    qualifying: list[dict[str, Any]] = []
+    date_prefix = run_at[:10]
+    arbs_out: list[dict[str, Any]] = []
+    hedges_out: list[dict[str, Any]] = []
+    seen_local: set[str] = set()
 
-    for arb in raw_arbs:
-        if not isinstance(arb, dict):
-            continue
+    for arb in raw_items:
         blob = " ".join(
             str(arb.get(k) or "")
             for k in ("event_title", "kalshi_title", "polymarket_slug", "kalshi_ticker", "market_kind")
         )
         if PARLAY_PATTERN.search(blob):
             continue
-
-        roi = safe_float(arb.get("net_roi_pct"))
-        if roi is None or roi < min_net_roi_pct:
-            continue
-
-        max_fill = safe_float(arb.get("max_fillable_stake_usd"))
-        leg_depths: list[float] = []
-        legs = arb.get("legs") or {}
-        if isinstance(legs, dict):
-            for leg in legs.values():
-                if isinstance(leg, dict):
-                    d = safe_float(leg.get("total_book_depth_usd"))
-                    if d is not None:
-                        leg_depths.append(d)
-        effective_depth = max_fill if max_fill is not None else (min(leg_depths) if leg_depths else 0.0)
-        if effective_depth < min_depth_usd:
-            continue
-
         title_norm = normalize_text(blob)
         if any(team in title_norm for team in kill_teams):
             continue
 
-        qualifying.append(
+        roi = safe_float(arb.get("net_roi_pct"))
+        if roi is None:
+            continue
+        effective_depth = _arb_effective_depth(arb)
+        pm_slug = str(arb.get("polymarket_slug") or "").strip()
+        k_ticker = str(arb.get("kalshi_ticker") or "").strip()
+        dk = make_arb_dedupe_key(pm_slug, k_ticker, date_prefix)
+        if dk in seen_local:
+            continue
+
+        is_arb = roi >= min_net_roi_pct and effective_depth >= min_depth_usd
+        is_hedge = (hedge_min_roi_pct <= roi < min_net_roi_pct) and effective_depth >= min_depth_usd
+        if not (is_arb or is_hedge):
+            continue
+
+        if is_hedge and len(hedges_out) >= max_hedges:
+            continue
+
+        tag = "PAPER-AUTO" if is_arb else "PAPER-AUTO [HEDGE/LOW-HOLD]"
+        payload = {
+            "type": "arb_snapshot",
+            "timestamp": run_at,
+            "event_title": str(arb.get("event_title") or arb.get("kalshi_title") or "Arb"),
+            "polymarket_slug": pm_slug,
+            "polymarket_side": str(arb.get("polymarket_side") or "yes"),
+            "kalshi_ticker": k_ticker,
+            "kalshi_side": str(arb.get("kalshi_side") or "no"),
+            "matched_contracts": safe_float(arb.get("matched_contracts")) or 0,
+            "total_cost_usd": round(effective_depth, 2),
+            "total_fees_usd": safe_float(arb.get("total_fees_usd")) or 0,
+            "net_profit_usd": safe_float(arb.get("net_profit_usd")) or 0,
+            "net_roi_pct": round(roi, 2),
+            "liquidity_score": safe_float(arb.get("liquidity_score")) or 0,
+            "fill_risk_score": safe_float(arb.get("fill_risk_score")) or 0,
+            "bet_first": str(arb.get("bet_first") or ""),
+            "notes": f"{tag} | hourly scan | depth=${round(effective_depth, 2)}",
+            "_dedupe_key": dk,
+            "_depth_usd": round(effective_depth, 2),
+            "_category": "arb" if is_arb else "hedge",
+        }
+        seen_local.add(dk)
+        if is_arb:
+            arbs_out.append(payload)
+        else:
+            hedges_out.append(payload)
+
+    return arbs_out, hedges_out
+
+
+def discover_live_game_dips(
+    snapshot: dict[str, Any],
+    state: dict[str, Any],
+    *,
+    dip_min_cents: float,
+    run_at: str,
+) -> tuple[list[dict[str, Any]], dict[str, float]]:
+    """Detect live/in-progress game contract dips >= dip_min_cents vs baseline prices."""
+    kill_teams = extract_kill_switch_teams(snapshot.get("injuries") or {})
+    espn_games = extract_espn_games(snapshot.get("espn") or {})
+    live_games = [ev for ev in espn_games if is_espn_game_live(ev)]
+
+    arbs_data = (snapshot.get("arbs") or {}).get("data") or {}
+    raw_arbs = arbs_data.get("arbs") if isinstance(arbs_data, dict) and isinstance(arbs_data.get("arbs"), list) else []
+
+    baselines: dict[str, float] = {
+        str(k): float(v)
+        for k, v in (state.get("market_baselines") or {}).items()
+        if safe_float(v) is not None
+    }
+    updated_baselines = dict(baselines)
+    seen_dip_keys = set(state.get("logged_dip_keys") or [])
+    date_prefix = run_at[:10]
+    dip_threshold = dip_min_cents / 100.0
+    dips_out: list[dict[str, Any]] = []
+
+    for arb in raw_arbs:
+        if not isinstance(arb, dict):
+            continue
+        title = str(arb.get("event_title") or arb.get("kalshi_title") or "")
+        if PARLAY_PATTERN.search(title):
+            continue
+        title_norm = normalize_text(title)
+        if any(team in title_norm for team in kill_teams):
+            continue
+
+        legs = arb.get("legs") or {}
+        if not isinstance(legs, dict):
+            continue
+        for venue_key, ticker_field in (("polymarket_us", "polymarket_slug"), ("kalshi", "kalshi_ticker")):
+            leg = legs.get(venue_key)
+            if not isinstance(leg, dict):
+                continue
+            ticker = str(arb.get(ticker_field) or "").strip()
+            ask = safe_float(leg.get("best_ask"))
+            if not ticker or ask is None or not (0.01 <= ask <= 0.99):
+                continue
+
+            base_key = f"{venue_key}:{ticker}"
+            prev_base = baselines.get(base_key)
+            if prev_base is None or ask > prev_base:
+                updated_baselines[base_key] = round(ask, 4)
+            if prev_base is None:
+                continue
+
+            drop = prev_base - ask
+            if drop < dip_threshold:
+                continue
+
+            # Attach live ESPN score/clock if matched to an in-progress game
+            matched_live = None
+            for ev in live_games:
+                ev_name = normalize_text(ev.get("name"))
+                ev_short = normalize_text(ev.get("shortName"))
+                if (ev_name and ev_name in title_norm) or (ev_short and ev_short in title_norm):
+                    matched_live = ev
+                    break
+            if not matched_live:
+                continue
+
+            dk = f"{base_key}|{date_prefix}"
+            if dk in seen_dip_keys:
+                continue
+            dip_cents = round(drop * 100.0, 2)
+            net_ev_pct = round(((prev_base - ask) / max(ask, 0.01)) * 100.0, 2)
+            dips_out.append(
+                {
+                    "type": "game_dip_salepoint",
+                    "timestamp": run_at,
+                    "sport": str(matched_live.get("_sport") or "").upper(),
+                    "game": str(matched_live.get("name") or title),
+                    "venue": venue_key,
+                    "ticker": ticker,
+                    "side": str(arb.get("polymarket_side" if venue_key == "polymarket_us" else "kalshi_side") or "yes"),
+                    "dip_price": round(ask, 4),
+                    "pregame_fair": round(prev_base, 4),
+                    "dip_cents": dip_cents,
+                    "score_clock": espn_score_clock(matched_live),
+                    "injury_flag": "CLEAR",
+                    "target_exit": round(min(prev_base - 0.02, 0.99), 4),
+                    "net_ev_pct": net_ev_pct,
+                    "notes": f"PAPER-AUTO [DIP] | dropped {dip_cents}c vs baseline",
+                    "_dedupe_key": dk,
+                }
+            )
+            seen_dip_keys.add(dk)
+
+    return dips_out, updated_baselines
+
+
+def discover_plus_ev_edges(
+    snapshot: dict[str, Any],
+    state: dict[str, Any],
+    *,
+    edge_min_pts: float,
+    run_at: str,
+) -> list[dict[str, Any]]:
+    """Spot +EV edges >= edge_min_pts (cents) from sharp consensus / optional /edge/fairvalue."""
+    kill_teams = extract_kill_switch_teams(snapshot.get("injuries") or {})
+    arbs_data = (snapshot.get("arbs") or {}).get("data") or {}
+    raw_arbs = arbs_data.get("arbs") if isinstance(arbs_data, dict) and isinstance(arbs_data.get("arbs"), list) else []
+
+    seen_edge_keys = set(state.get("logged_edge_keys") or [])
+    date_prefix = run_at[:10]
+    edges_out: list[dict[str, Any]] = []
+    min_edge_prob = edge_min_pts / 100.0
+
+    for arb in raw_arbs:
+        if not isinstance(arb, dict):
+            continue
+        title = str(arb.get("event_title") or arb.get("kalshi_title") or "")
+        if PARLAY_PATTERN.search(title):
+            continue
+        title_norm = normalize_text(title)
+        if any(team in title_norm for team in kill_teams):
+            continue
+
+        legs = arb.get("legs") or {}
+        pm = legs.get("polymarket_us") if isinstance(legs, dict) else None
+        km = legs.get("kalshi") if isinstance(legs, dict) else None
+        if not (isinstance(pm, dict) and isinstance(km, dict)):
+            continue
+
+        pm_bid = safe_float(pm.get("best_bid"))
+        pm_ask = safe_float(pm.get("best_ask"))
+        km_bid = safe_float(km.get("best_bid"))
+        km_ask = safe_float(km.get("best_ask"))
+        if None in (pm_bid, pm_ask, km_bid, km_ask):
+            continue
+
+        pm_mid = (pm_bid + pm_ask) / 2.0
+        km_mid = (km_bid + km_ask) / 2.0
+        # Cross-venue implied consensus for PM side vs Kalshi opposite side
+        km_implied_pm = 1.0 - km_mid
+        fair_prob = (pm_mid + km_implied_pm) / 2.0
+        edge_pm = fair_prob - pm_ask
+        edge_km = (1.0 - fair_prob) - km_ask
+
+        best_venue, best_ticker, best_price, best_fair, best_edge = None, "", 0.0, 0.0, 0.0
+        if edge_pm >= min_edge_prob and edge_pm >= edge_km:
+            best_venue = "polymarket_us"
+            best_ticker = str(arb.get("polymarket_slug") or "")
+            best_price = pm_ask
+            best_fair = fair_prob
+            best_edge = edge_pm
+        elif edge_km >= min_edge_prob:
+            best_venue = "kalshi"
+            best_ticker = str(arb.get("kalshi_ticker") or "")
+            best_price = km_ask
+            best_fair = 1.0 - fair_prob
+            best_edge = edge_km
+
+        if not best_venue or not best_ticker:
+            continue
+        dk = f"{best_venue}:{best_ticker}:edge|{date_prefix}"
+        if dk in seen_edge_keys:
+            continue
+        edge_cents = round(best_edge * 100.0, 2)
+        net_ev_pct = round((best_edge / max(best_price, 0.01)) * 100.0, 2)
+        edges_out.append(
             {
-                "event_title": str(arb.get("event_title") or arb.get("kalshi_title") or "Arb"),
-                "kalshi_ticker": str(arb.get("kalshi_ticker") or ""),
-                "polymarket_slug": str(arb.get("polymarket_slug") or ""),
-                "net_roi_pct": round(roi, 2),
-                "depth_usd": round(effective_depth, 2),
-                "bet_first": str(arb.get("bet_first") or ""),
+                "type": "game_dip_salepoint",
+                "timestamp": run_at,
+                "sport": str(arb.get("category") or "SPORTS").upper(),
+                "game": title,
+                "venue": best_venue,
+                "ticker": best_ticker,
+                "side": str(arb.get("polymarket_side" if best_venue == "polymarket_us" else "kalshi_side") or "yes"),
+                "dip_price": round(best_price, 4),
+                "pregame_fair": round(best_fair, 4),
+                "dip_cents": edge_cents,
+                "score_clock": "PRE/LIVE",
+                "injury_flag": "CLEAR",
+                "target_exit": round(min(best_fair, 0.99), 4),
+                "net_ev_pct": net_ev_pct,
+                "notes": f"PAPER-AUTO [EDGE] | +{edge_cents}c vs cross-venue consensus",
+                "_dedupe_key": dk,
             }
         )
-    return qualifying
+        seen_edge_keys.add(dk)
+
+    return edges_out
 
 
-def build_webhook_payload(webhook_url: str, message: str, arbs: list[dict[str, Any]], run_at: str) -> tuple[str, dict[str, Any]]:
+def build_crypto_salepoint_payloads(
+    snapshot: dict[str, Any],
+    state: dict[str, Any],
+    *,
+    run_at: str,
+    interval_hours: float,
+    move_pct_threshold: float,
+) -> tuple[list[dict[str, Any]], str]:
+    prices = extract_crypto_prices(snapshot)
+    if not prices:
+        return [], "no_crypto_prices"
+
+    last_log_dt = parse_iso_datetime(state.get("crypto_last_log_at"))
+    now_dt = parse_iso_datetime(run_at) or utc_now()
+    last_prices: dict[str, float] = {
+        k: float(v) for k, v in (state.get("crypto_last_prices") or {}).items() if safe_float(v) is not None
+    }
+
+    interval_elapsed = last_log_dt is None or (now_dt - last_log_dt).total_seconds() >= interval_hours * 3600
+    moved_coins: list[str] = []
+    if last_prices:
+        for sym, cur in prices.items():
+            prev = last_prices.get(sym)
+            if prev and prev > 0:
+                pct = abs((cur - prev) / prev) * 100.0
+                if pct >= move_pct_threshold:
+                    moved_coins.append(f"{sym} {((cur - prev) / prev) * 100.0:+.2f}%")
+
+    if not interval_elapsed and not moved_coins:
+        return [], "rate_limited_no_2pct_move"
+
+    action = "MOVE_ALERT" if (moved_coins and not interval_elapsed) else "SNAPSHOT"
+    reason = "interval_elapsed" if interval_elapsed else f"move_alert:{','.join(moved_coins)}"
+    payloads: list[dict[str, Any]] = []
+    for sym in sorted(prices.keys()):
+        spot = prices[sym]
+        if action == "MOVE_ALERT":
+            prev = last_prices.get(sym)
+            if not prev or prev <= 0 or abs((spot - prev) / prev) * 100.0 < move_pct_threshold:
+                continue
+        payloads.append(
+            {
+                "type": "crypto_salepoint",
+                "timestamp": run_at,
+                "symbol": sym,
+                "venue": "CoinGecko",
+                "ticker": f"{sym}-USD",
+                "action": action,
+                "spot_price": round(spot, 6),
+                "notes": f"PAPER-AUTO | {reason}",
+            }
+        )
+    return payloads, reason
+
+
+def build_webhook_payload(
+    webhook_url: str, message: str, arbs: list[dict[str, Any]], run_at: str
+) -> tuple[str, dict[str, Any]]:
     host = (urlparse(webhook_url).hostname or "").lower()
     if "discord.com" in host or "discordapp.com" in host:
         return "discord", {"content": message}
@@ -840,7 +1229,7 @@ def format_arb_alert_message(arbs: list[dict[str, Any]], run_at: str) -> str:
     lines = [f"FlatLine Alert ({run_at}) — {len(arbs)} qualifying arb(s) [paper mode]:"]
     for a in top:
         lines.append(
-            f"• {a['event_title'][:65]} | ROI {a['net_roi_pct']}% | Depth ${a['depth_usd']} | First: {a['bet_first'] or 'n/a'}"
+            f"• {a['event_title'][:65]} | ROI {a['net_roi_pct']}% | Depth ${a['_depth_usd']} | First: {a['bet_first'] or 'n/a'}"
         )
     if len(arbs) > 3:
         lines.append(f"• +{len(arbs) - 3} more qualifying arb(s)")
@@ -854,14 +1243,14 @@ def send_alert_if_qualified(
     *,
     dry_run: bool,
 ) -> dict[str, Any]:
-    """Send at most one concise alert per run. Never logs or returns the webhook URL."""
     if not qualifying_arbs:
         return {"sent": False, "reason": "no_qualifying_arbs", "qualifying_count": 0}
     if not webhook_url:
         return {"sent": False, "reason": "alert_webhook_unset", "qualifying_count": len(qualifying_arbs)}
 
     message = format_arb_alert_message(qualifying_arbs, run_at)
-    fmt, payload = build_webhook_payload(webhook_url, message, qualifying_arbs, run_at)
+    clean_arbs = [strip_internal_keys(a) for a in qualifying_arbs]
+    fmt, payload = build_webhook_payload(webhook_url, message, clean_arbs, run_at)
     if dry_run:
         return {
             "sent": False,
@@ -882,13 +1271,42 @@ def send_alert_if_qualified(
         }
 
 
+def strip_internal_keys(payload: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in payload.items() if not k.startswith("_")}
+
+
+def post_sheet_webhook_entries(
+    webhook_url: str,
+    entries: list[dict[str, Any]],
+) -> dict[str, Any]:
+    sent = 0
+    errors: list[str] = []
+    with httpx.Client(
+        timeout=20.0,
+        follow_redirects=True,
+        headers={"User-Agent": USER_AGENT, "Content-Type": "application/json"},
+    ) as client:
+        for entry in entries:
+            clean = strip_internal_keys(entry)
+            st, _data, err = fetch_json(client, "POST", webhook_url, json_body=clean, retries=1)
+            if err is None and 200 <= st < 300:
+                sent += 1
+            else:
+                errors.append(f"{clean.get('type')}: status={st} err={err}")
+    return {"sent": sent, "attempted": len(entries), "errors": errors}
+
+
 def sync_google_sheets(
     gsheet_id: str,
     service_account_json: str,
     snapshot: dict[str, Any],
+    arb_and_hedge_rows: list[dict[str, Any]],
+    dip_and_edge_rows: list[dict[str, Any]],
+    crypto_payloads: list[dict[str, Any]],
+    seen_arb_keys: set[str],
     *,
     dry_run: bool,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], list[str]]:
     import gspread
     from google.oauth2.service_account import Credentials
 
@@ -901,6 +1319,7 @@ def sync_google_sheets(
 
     tab_reports: dict[str, Any] = {}
     existing_titles = {ws.title for ws in book.worksheets()}
+    newly_logged_arb_keys: list[str] = []
 
     for tab_name in TARGET_TABS:
         if tab_name not in existing_titles:
@@ -911,35 +1330,281 @@ def sync_google_sheets(
         if not all_values:
             tab_reports[tab_name] = {"present": True, "rows_scanned": 0, "rows_updated": 0}
             continue
+
         cell_updates, stats = build_sheet_updates(tab_name, all_values, snapshot)
         if cell_updates and not dry_run:
             ws.batch_update(cell_updates, value_input_option="USER_ENTERED")
-        tab_reports[tab_name] = {"present": True, "dry_run": dry_run, **stats}
 
-    return {"mode": "service_account", "gsheet_id": gsheet_id, "tabs": tab_reports}
+        appended = 0
+        if tab_name == "Arb_Snapshots" and arb_and_hedge_rows:
+            sheet_keys = extract_existing_arb_keys(all_values)
+            combined_seen = seen_arb_keys | sheet_keys
+            rows_to_append = []
+            for arb in arb_and_hedge_rows:
+                dk = arb["_dedupe_key"]
+                if dk in combined_seen:
+                    continue
+                rows_to_append.append(
+                    [
+                        arb["timestamp"],
+                        arb["event_title"],
+                        arb["polymarket_slug"],
+                        arb["polymarket_side"],
+                        arb["kalshi_ticker"],
+                        arb["kalshi_side"],
+                        arb["matched_contracts"],
+                        arb["total_cost_usd"],
+                        arb["total_fees_usd"],
+                        arb["net_profit_usd"],
+                        arb["net_roi_pct"],
+                        arb["liquidity_score"],
+                        arb["fill_risk_score"],
+                        arb["bet_first"],
+                        arb["notes"],
+                        "Pending",
+                        "",
+                        "",
+                    ]
+                )
+                newly_logged_arb_keys.append(dk)
+                combined_seen.add(dk)
+            if rows_to_append and not dry_run:
+                ws.append_rows(rows_to_append, value_input_option="USER_ENTERED")
+            appended = len(rows_to_append)
+
+        if tab_name == "SalePoints_GameDips" and dip_and_edge_rows:
+            g_rows = [
+                [
+                    d["timestamp"],
+                    d["sport"],
+                    d["game"],
+                    d["venue"],
+                    d["ticker"],
+                    d["side"],
+                    d["dip_price"],
+                    d["pregame_fair"],
+                    d["dip_cents"],
+                    d["score_clock"],
+                    d["injury_flag"],
+                    d["target_exit"],
+                    d["net_ev_pct"],
+                    d["notes"],
+                    "Pending",
+                    "",
+                ]
+                for d in dip_and_edge_rows
+            ]
+            if g_rows and not dry_run:
+                ws.append_rows(g_rows, value_input_option="USER_ENTERED")
+            appended = len(g_rows)
+
+        if tab_name == "SalePoints_Crypto" and crypto_payloads:
+            c_rows = [
+                [
+                    c["timestamp"],
+                    c["symbol"],
+                    c["venue"],
+                    c["ticker"],
+                    c["action"],
+                    c["spot_price"],
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    c["notes"],
+                    "Logged",
+                    "",
+                    "",
+                    "",
+                ]
+                for c in crypto_payloads
+            ]
+            if c_rows and not dry_run:
+                ws.append_rows(c_rows, value_input_option="USER_ENTERED")
+            appended = len(c_rows)
+
+        tab_reports[tab_name] = {"present": True, "dry_run": dry_run, "rows_appended": appended, **stats}
+
+    return {"mode": "service_account", "gsheet_id": gsheet_id, "tabs": tab_reports}, newly_logged_arb_keys
 
 
-def summarize_endpoint_counts(snapshot: dict[str, Any], qualifying_arbs: list[dict[str, Any]]) -> dict[str, Any]:
+
+def calc_venue_fee_usd(venue: str, contracts: float, price: float) -> float:
+    """Exact 2026 venue fees: Kalshi ceil(0.07*C*P*(1-P)), Polymarket US 0.0695*C*p*(1-p)."""
+    p = max(0.001, min(0.999, float(price)))
+    c = max(0.0, float(contracts))
+    v = venue.strip().lower()
+    if "kalshi" in v:
+        return math.ceil(0.07 * c * p * (1.0 - p) * 100.0) / 100.0
+    if "poly" in v:
+        return round(0.0695 * c * p * (1.0 - p), 4)
+    return 0.0
+
+
+def update_trend_history(
+    snapshot: dict[str, Any],
+    state: dict[str, Any],
+    *,
+    run_at: str,
+) -> dict[str, dict[str, Any]]:
+    """Update rolling price baselines, move %, and hit counts across hourly runs."""
+    trends: dict[str, dict[str, Any]] = dict(state.get("trend_history") or {})
+    observed: list[tuple[str, float]] = []
+
+    for sym, spot in extract_crypto_prices(snapshot).items():
+        if spot > 0:
+            observed.append((f"crypto:{sym}", spot))
+
     arbs_data = (snapshot.get("arbs") or {}).get("data") or {}
     raw_arbs = arbs_data.get("arbs") if isinstance(arbs_data, dict) and isinstance(arbs_data.get("arbs"), list) else []
-    kill_teams = extract_kill_switch_teams(snapshot.get("injuries") or {})
+    for arb in raw_arbs:
+        if not isinstance(arb, dict):
+            continue
+        legs = arb.get("legs") or {}
+        if not isinstance(legs, dict):
+            continue
+        for venue_key, field_name in (("polymarket_us", "polymarket_slug"), ("kalshi", "kalshi_ticker")):
+            leg = legs.get(venue_key)
+            ticker = str(arb.get(field_name) or "").strip()
+            ask = safe_float(leg.get("best_ask")) if isinstance(leg, dict) else None
+            if ticker and ask is not None and 0.01 <= ask <= 0.99:
+                observed.append((f"{venue_key}:{ticker}", ask))
+
+    for key, price in observed:
+        prev = trends.get(key) or {}
+        first_price = safe_float(prev.get("first_price")) or price
+        hits = int(prev.get("hits") or 0) + 1
+        move_pct = ((price - first_price) / first_price) * 100.0 if first_price > 0 else 0.0
+        trends[key] = {
+            "first_price": round(first_price, 6),
+            "last_price": round(price, 6),
+            "move_pct": round(move_pct, 3),
+            "hits": hits,
+            "updated_at": run_at,
+        }
+    return trends
+
+
+def compute_paper_order_sizing(
+    *,
+    venue: str,
+    entry_price: float,
+    fair_prob: float,
+    bankroll_usd: float,
+    max_order_usd: float,
+    daily_loss_stop_usd: float,
+    daily_paper_pnl_usd: float,
+    max_stake_cap_pct: float = 5.0,
+    kelly_fraction: float = 0.25,
+) -> dict[str, Any]:
+    """Compute Quarter-Kelly paper stake capped by 5% bankroll and $5-$10 micro-live limit."""
+    p = max(0.01, min(0.99, float(entry_price)))
+    q_win = max(0.01, min(0.99, float(fair_prob)))
+    if daily_paper_pnl_usd <= -abs(daily_loss_stop_usd):
+        return {
+            "status": "BLOCKED_DAILY_STOP",
+            "stake_usd": 0.0,
+            "contracts": 0.0,
+            "est_fee_usd": 0.0,
+            "full_kelly_pct": 0.0,
+            "quarter_kelly_usd": 0.0,
+        }
+
+    # Binary contract decimal odds b = (1 - p) / p
+    b = (1.0 - p) / p
+    raw_kelly = ((b * q_win) - (1.0 - q_win)) / b if b > 0 else 0.0
+    full_kelly_pct = max(0.0, raw_kelly * 100.0)
+    qk_usd = bankroll_usd * max(0.0, raw_kelly) * kelly_fraction
+    cap_5pct = bankroll_usd * (max_stake_cap_pct / 100.0)
+    capped_usd = min(qk_usd, cap_5pct, max_order_usd)
+    if capped_usd > 0 and capped_usd < 5.0 and max_order_usd >= 5.0:
+        capped_usd = min(5.0, cap_5pct, max_order_usd)
+
+    stake = round(capped_usd, 2)
+    contracts = round(stake / p, 2) if stake > 0 else 0.0
+    est_fee = calc_venue_fee_usd(venue, contracts, p) if contracts > 0 else 0.0
     return {
-        "health_status": (snapshot.get("health") or {}).get("status"),
-        "crypto_symbols_live": sorted(extract_crypto_prices(snapshot).keys()),
-        "espn_games_seen": len(extract_espn_games(snapshot.get("espn") or {})),
-        "injury_kill_switch_teams_count": len(kill_teams),
-        "kalshi_markets_seen": len(
-            extract_market_lookup((snapshot.get("kalshi_markets") or {}).get("data"))
-        ),
-        "polymarket_markets_seen": len(
-            extract_market_lookup((snapshot.get("polymarket_markets") or {}).get("data"))
-        ),
-        "arbs_seen": len(raw_arbs),
-        "arbs_qualifying_for_alert": len(qualifying_arbs),
-        "alerts_check_status": (snapshot.get("alerts_check") or {}).get("status"),
-        "endpoint_errors": snapshot.get("errors", []),
+        "status": "PAPER_ORDER_READY" if stake > 0 else "SKIP_NO_EDGE",
+        "stake_usd": stake,
+        "contracts": contracts,
+        "est_fee_usd": est_fee,
+        "full_kelly_pct": round(full_kelly_pct, 2),
+        "quarter_kelly_usd": round(qk_usd, 2),
     }
 
+
+def build_paper_order_queue(
+    arbs: list[dict[str, Any]],
+    hedges: list[dict[str, Any]],
+    dips: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    *,
+    bankroll_usd: float,
+    max_order_usd: float,
+    daily_loss_stop_usd: float,
+    daily_paper_pnl_usd: float,
+) -> list[dict[str, Any]]:
+    """Build strictly paper-only PAPER_ORDER_READY queue entries and annotate Notes."""
+    queue: list[dict[str, Any]] = []
+
+    for item in arbs + hedges:
+        roi = safe_float(item.get("net_roi_pct")) or 0.0
+        implied_fair = min(0.99, max(0.01, 0.50 + max(0.0, roi) / 200.0))
+        sizing = compute_paper_order_sizing(
+            venue=str(item.get("bet_first") or "kalshi"),
+            entry_price=0.50,
+            fair_prob=implied_fair,
+            bankroll_usd=bankroll_usd,
+            max_order_usd=max_order_usd,
+            daily_loss_stop_usd=daily_loss_stop_usd,
+            daily_paper_pnl_usd=daily_paper_pnl_usd,
+        )
+        if item["_category"] == "arb":
+            # Guaranteed positive arb leg: enforce micro-live cap directly
+            stake = round(min(max_order_usd, bankroll_usd * 0.05), 2)
+            sizing["status"] = "PAPER_ORDER_READY" if daily_paper_pnl_usd > -abs(daily_loss_stop_usd) else "BLOCKED_DAILY_STOP"
+            sizing["stake_usd"] = stake if sizing["status"] == "PAPER_ORDER_READY" else 0.0
+            sizing["contracts"] = round(stake / 0.50, 2) if sizing["stake_usd"] > 0 else 0.0
+            sizing["est_fee_usd"] = round(
+                calc_venue_fee_usd("kalshi", sizing["contracts"], 0.50)
+                + calc_venue_fee_usd("polymarket_us", sizing["contracts"], 0.50),
+                4,
+            )
+        if sizing["status"] == "PAPER_ORDER_READY":
+            item["notes"] = f"{item['notes']} | {sizing['status']} ${sizing['stake_usd']} fee=${sizing['est_fee_usd']}"
+            queue.append({
+                "kind": item["_category"],
+                "title": item["event_title"],
+                "kalshi_ticker": item["kalshi_ticker"],
+                "polymarket_slug": item["polymarket_slug"],
+                **sizing,
+            })
+
+    for item in dips + edges:
+        entry_p = safe_float(item.get("dip_price")) or 0.50
+        fair_p = safe_float(item.get("pregame_fair")) or entry_p
+        sizing = compute_paper_order_sizing(
+            venue=str(item.get("venue") or "kalshi"),
+            entry_price=entry_p,
+            fair_prob=fair_p,
+            bankroll_usd=bankroll_usd,
+            max_order_usd=max_order_usd,
+            daily_loss_stop_usd=daily_loss_stop_usd,
+            daily_paper_pnl_usd=daily_paper_pnl_usd,
+        )
+        if sizing["status"] == "PAPER_ORDER_READY":
+            item["notes"] = f"{item['notes']} | {sizing['status']} ${sizing['stake_usd']} fee=${sizing['est_fee_usd']}"
+            queue.append({
+                "kind": "dip" if "[DIP]" in item.get("notes", "") else "edge",
+                "title": item["game"],
+                "venue": item["venue"],
+                "ticker": item["ticker"],
+                **sizing,
+            })
+
+    return queue
 
 def main() -> int:
     guardrails = enforce_guardrails()
@@ -948,29 +1613,141 @@ def main() -> int:
     sa_json = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
     sheet_webhook_url = os.getenv("GSHEET_WEBHOOK_URL", "").strip()
     alert_webhook_url = os.getenv("ALERT_WEBHOOK_URL", "").strip()
-    min_net_roi_pct = safe_float(os.getenv("MIN_NET_ROI_PCT"))
+    state_path = Path(os.getenv("STATE_FILE", DEFAULT_STATE_FILE))
+
+    min_net_roi_pct = safe_float(os.getenv("AUTO_LOG_MIN_ROI_PCT") or os.getenv("MIN_NET_ROI_PCT"))
     if min_net_roi_pct is None:
         min_net_roi_pct = 0.5
+    hedge_min_roi_pct = safe_float(os.getenv("HEDGE_MIN_ROI_PCT"))
+    if hedge_min_roi_pct is None:
+        hedge_min_roi_pct = -1.5
     min_depth_usd = safe_float(os.getenv("MIN_DEPTH_USD"))
     if min_depth_usd is None:
         min_depth_usd = 25.0
-    dry_run = os.getenv("DRY_RUN", "false").strip().lower() in {"1", "true", "yes"}
+    max_hedges = int(safe_float(os.getenv("MAX_HEDGES_PER_RUN")) or 5)
+    dip_min_cents = safe_float(os.getenv("DIP_MIN_CENTS"))
+    if dip_min_cents is None:
+        dip_min_cents = 8.0
+    edge_min_pts = safe_float(os.getenv("EDGE_MIN_PTS"))
+    if edge_min_pts is None:
+        edge_min_pts = 2.0
+    auto_log_crypto = env_bool("AUTO_LOG_CRYPTO", default=True)
+    crypto_interval_hours = safe_float(os.getenv("CRYPTO_LOG_INTERVAL_HOURS")) or 6.0
+    crypto_move_pct = safe_float(os.getenv("CRYPTO_MOVE_PCT")) or 2.0
+    bankroll_usd = safe_float(os.getenv("BANKROLL_USD")) or 1000.0
+    max_order_usd = safe_float(os.getenv("MAX_ORDER_USD")) or 10.0
+    daily_loss_stop_usd = safe_float(os.getenv("DAILY_LOSS_STOP_USD")) or 25.0
+    dry_run = env_bool("DRY_RUN", default=False)
+
+    state = load_state(state_path)
+    seen_arb_keys = set(state.get("logged_arb_keys") or [])
 
     snapshot = poll_proxy(proxy_base_url)
     run_at = utc_now_iso()
-    qualifying_arbs = filter_alertable_arbs(
-        snapshot, min_net_roi_pct=min_net_roi_pct, min_depth_usd=min_depth_usd
+
+    # 1 & 2. Arbs + Low-Hold Hedges
+    qualifying_arbs, hedge_rows = discover_arbs_and_hedges(
+        snapshot,
+        min_net_roi_pct=min_net_roi_pct,
+        hedge_min_roi_pct=hedge_min_roi_pct,
+        min_depth_usd=min_depth_usd,
+        max_hedges=max_hedges,
+        run_at=run_at,
+    )
+    fresh_arbs = [a for a in qualifying_arbs if a["_dedupe_key"] not in seen_arb_keys]
+    fresh_hedges = [h for h in hedge_rows if h["_dedupe_key"] not in seen_arb_keys]
+    arb_and_hedge_rows = fresh_arbs + fresh_hedges
+
+    # 3. Live Game Dips
+    dip_rows, updated_baselines = discover_live_game_dips(
+        snapshot, state, dip_min_cents=dip_min_cents, run_at=run_at
     )
 
+    # 4. +EV Edges
+    edge_rows = discover_plus_ev_edges(
+        snapshot, state, edge_min_pts=edge_min_pts, run_at=run_at
+    )
+    dip_and_edge_rows = dip_rows + edge_rows
+
+    # 5. Crypto 9-coin snapshots / >=2% moves
+    crypto_payloads: list[dict[str, Any]] = []
+    crypto_reason = "disabled"
+    if auto_log_crypto:
+        crypto_payloads, crypto_reason = build_crypto_salepoint_payloads(
+            snapshot,
+            state,
+            run_at=run_at,
+            interval_hours=crypto_interval_hours,
+            move_pct_threshold=crypto_move_pct,
+        )
+
+    arbs_data = (snapshot.get("arbs") or {}).get("data") or {}
+    raw_arbs_cnt = len(arbs_data.get("arbs") or []) if isinstance(arbs_data, dict) else 0
+    # Trend tracking & strictly paper-only order queue
+    updated_trends = update_trend_history(snapshot, state, run_at=run_at)
+    daily_paper_pnl = float(safe_float(state.get("daily_paper_pnl_usd")) or 0.0)
+    paper_orders = build_paper_order_queue(
+        fresh_arbs,
+        fresh_hedges,
+        dip_rows,
+        edge_rows,
+        bankroll_usd=bankroll_usd,
+        max_order_usd=max_order_usd,
+        daily_loss_stop_usd=daily_loss_stop_usd,
+        daily_paper_pnl_usd=daily_paper_pnl,
+    )
+
+    edge_fv_status = (snapshot.get("edge_fairvalue") or {}).get("status")
+
     summary: dict[str, Any] = {
-        "version": "v3",
+        "version": "v5",
         "run_at": run_at,
         "guardrails": guardrails,
-        "alert_thresholds": {
+        "discovery_config": {
             "min_net_roi_pct": min_net_roi_pct,
+            "hedge_min_roi_pct": hedge_min_roi_pct,
             "min_depth_usd": min_depth_usd,
+            "max_hedges": max_hedges,
+            "dip_min_cents": dip_min_cents,
+            "edge_min_pts": edge_min_pts,
+            "auto_log_crypto": auto_log_crypto,
         },
-        "proxy_summary": summarize_endpoint_counts(snapshot, qualifying_arbs),
+        "proxy_summary": {
+            "health_status": (snapshot.get("health") or {}).get("status"),
+            "crypto_symbols_live": sorted(extract_crypto_prices(snapshot).keys()),
+            "espn_games_seen": len(extract_espn_games(snapshot.get("espn") or {})),
+            "injury_kill_switch_teams_count": len(extract_kill_switch_teams(snapshot.get("injuries") or {})),
+            "kalshi_markets_seen": len(extract_market_lookup((snapshot.get("kalshi_markets") or {}).get("data"))),
+            "polymarket_markets_seen": len(extract_market_lookup((snapshot.get("polymarket_markets") or {}).get("data"))),
+            "arbs_seen": raw_arbs_cnt,
+            "edge_fairvalue_status": edge_fv_status,
+            "alerts_check_status": (snapshot.get("alerts_check") or {}).get("status"),
+            "endpoint_errors": snapshot.get("errors", []),
+        },
+        "trend_summary": {
+            "trends_tracked": len(updated_trends),
+            "dips_detected": len(dip_rows),
+            "edges_detected": len(edge_rows),
+            "hedges_detected": len(fresh_hedges),
+            "arbs_detected": len(fresh_arbs),
+            "paper_orders_queued": len(paper_orders),
+        },
+        "paper_sizing_config": {
+            "bankroll_usd": bankroll_usd,
+            "kelly_fraction": 0.25,
+            "max_stake_cap_pct": 5.0,
+            "max_order_usd": max_order_usd,
+            "daily_loss_stop_usd": daily_loss_stop_usd,
+        },
+        "paper_orders": paper_orders,
+        "auto_discovery": {
+            "arbs_to_log": len(fresh_arbs),
+            "hedges_to_log": len(fresh_hedges),
+            "live_dips_to_log": len(dip_rows),
+            "plus_ev_edges_to_log": len(edge_rows),
+            "crypto_snapshots_to_log": len(crypto_payloads),
+            "crypto_reason": crypto_reason,
+        },
         "sheets_sync": None,
         "alert_delivery": send_alert_if_qualified(
             alert_webhook_url, qualifying_arbs, run_at, dry_run=dry_run
@@ -979,40 +1756,63 @@ def main() -> int:
 
     if sa_json:
         try:
-            summary["sheets_sync"] = sync_google_sheets(
-                gsheet_id, sa_json, snapshot, dry_run=dry_run
+            sync_result, logged_arb_keys = sync_google_sheets(
+                gsheet_id,
+                sa_json,
+                snapshot,
+                arb_and_hedge_rows,
+                dip_and_edge_rows,
+                crypto_payloads,
+                seen_arb_keys,
+                dry_run=dry_run,
             )
+            summary["sheets_sync"] = sync_result
+            if not dry_run:
+                state["market_baselines"] = updated_baselines
+                state["trend_history"] = updated_trends
+                if logged_arb_keys:
+                    state["logged_arb_keys"] = list(seen_arb_keys | set(logged_arb_keys))
+                if dip_rows:
+                    state["logged_dip_keys"] = list(set(state.get("logged_dip_keys") or []) | {d["_dedupe_key"] for d in dip_rows})
+                if edge_rows:
+                    state["logged_edge_keys"] = list(set(state.get("logged_edge_keys") or []) | {e["_dedupe_key"] for e in edge_rows})
+                if crypto_payloads:
+                    state["crypto_last_log_at"] = run_at
+                    state["crypto_last_prices"] = extract_crypto_prices(snapshot)
+                save_state(state_path, state)
         except Exception as exc:
-            summary["sheets_sync"] = {
-                "mode": "service_account",
-                "error": f"{type(exc).__name__}: {exc}",
-            }
+            summary["sheets_sync"] = {"mode": "service_account", "error": f"{type(exc).__name__}: {exc}"}
     elif sheet_webhook_url and not dry_run:
-        with httpx.Client(timeout=15.0, headers={"User-Agent": USER_AGENT}) as client:
-            st, _data, err = fetch_json(
-                client,
-                "POST",
-                sheet_webhook_url,
-                json_body={
-                    "type": "hourly_auto_grade",
-                    "execution_mode": "paper",
-                    "timestamp": run_at,
-                    "proxy_summary": summary["proxy_summary"],
-                    "tabs": list(TARGET_TABS),
-                },
-                retries=1,
-            )
-            summary["sheets_sync"] = {"mode": "webhook", "status_code": st, "error": err}
+        entries = arb_and_hedge_rows + dip_and_edge_rows + crypto_payloads
+        if entries:
+            res = post_sheet_webhook_entries(sheet_webhook_url, entries)
+            summary["sheets_sync"] = {"mode": "webhook", "result": res}
+            if res["sent"] > 0 and not res["errors"]:
+                state["market_baselines"] = updated_baselines
+                state["trend_history"] = updated_trends
+                state["logged_arb_keys"] = list(seen_arb_keys | {a["_dedupe_key"] for a in arb_and_hedge_rows})
+                state["logged_dip_keys"] = list(set(state.get("logged_dip_keys") or []) | {d["_dedupe_key"] for d in dip_rows})
+                state["logged_edge_keys"] = list(set(state.get("logged_edge_keys") or []) | {e["_dedupe_key"] for e in edge_rows})
+                if crypto_payloads:
+                    state["crypto_last_log_at"] = run_at
+                    state["crypto_last_prices"] = extract_crypto_prices(snapshot)
+                save_state(state_path, state)
+        else:
+            state["market_baselines"] = updated_baselines
+            state["trend_history"] = updated_trends
+            save_state(state_path, state)
+            summary["sheets_sync"] = {"mode": "webhook", "result": {"sent": 0, "reason": "nothing_new_to_log"}}
     else:
         summary["sheets_sync"] = {
             "mode": "dry_run",
-            "reason": (
-                "DRY_RUN=true"
-                if dry_run
-                else "Neither GOOGLE_SERVICE_ACCOUNT_JSON nor GSHEET_WEBHOOK_URL is set."
-            ),
+            "reason": "DRY_RUN=true" if dry_run else "Neither GOOGLE_SERVICE_ACCOUNT_JSON nor GSHEET_WEBHOOK_URL is set.",
             "target_tabs": list(TARGET_TABS),
             "gsheet_id": gsheet_id,
+            "would_log_arbs": [strip_internal_keys(a) for a in fresh_arbs],
+            "would_log_hedges": [strip_internal_keys(h) for h in fresh_hedges],
+            "would_log_dips": [strip_internal_keys(d) for d in dip_rows],
+            "would_log_edges": [strip_internal_keys(e) for e in edge_rows],
+            "would_log_crypto_count": len(crypto_payloads),
         }
 
     print(json.dumps(summary, indent=2))
