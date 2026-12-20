@@ -1,5 +1,5 @@
 """
-FlatLine Pro — $0 Backend Upgrade Router v8.2 (proxy_upgrades_v8_2.py)
+FlatLine Pro — $0 Backend Upgrade Router v8.3 (proxy_upgrades_v8_3.py)
 Drop-in FastAPI APIRouter for tmbskl26-spec/flatline-proxy.
 
 Compliance & Guardrails:
@@ -1392,6 +1392,7 @@ async def scan_arbs(
         "execution_mode": EXECUTION_MODE,
         "kalshi_use_demo": KALSHI_USE_DEMO,
         "pm_us_rebate_active": rebate_active,
+        "pm_us_rebate_multiplier": round(1.0 - PM_US_REBATE_FRACTION, 2) if rebate_active else 1.0,
         "pm_us_rebate_note": rebate_note,
         "category": category,
         "compliance": "US single-market only (Polymarket US + Kalshi v2; no parlays/combos)",
@@ -2109,11 +2110,12 @@ async def upgrades_health() -> dict[str, Any]:
     rebate_active, rebate_note = get_pm_us_rebate_status()
     return {
         "ok": True,
-        "version": "v8.2",
+        "version": "v8.3",
         "execution_mode": EXECUTION_MODE,
         "kalshi_use_demo": KALSHI_USE_DEMO,
         "kalshi_orders_path": KALSHI_V2_ORDERS_PATH,
         "pm_us_rebate_active": rebate_active,
+        "pm_us_rebate_multiplier": round(1.0 - PM_US_REBATE_FRACTION, 2) if rebate_active else 1.0,
         "pm_us_rebate_note": rebate_note,
         "sharp_api_configured": bool(os.getenv("SHARP_API_KEY", "").strip()),
         "odds_api_configured": bool(os.getenv("ODDS_API_KEY", "").strip()),
@@ -2550,4 +2552,178 @@ async def sports_inventory() -> dict[str, Any]:
         "timestamp": int(time.time()),
     }
     _INVENTORY_CACHE["inv"] = (time.monotonic(), payload)
+    return payload
+
+
+# ── Extended Cross-Venue Scanner (v8.3): Spreads/Totals + Season Leaders ──
+_EXT_ARBS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_EXT_ARBS_TTL_SECONDS = 180.0
+
+
+def _norm_tokens(s: str) -> set[str]:
+    stop = {"will", "the", "who", "win", "in", "of", "for", "and", "or", "to", "a", "an", "most", "season", "total", "over", "under", "points", "yards", "upcoming", "event", "game", "match", "basketball", "football", "hockey", "scheduled", "december", "january", "2026", "2027"}
+    return {w for w in re.findall(r"[a-z0-9]+", str(s or "").lower()) if len(w) >= 3 and w not in stop}
+
+
+@router.get("/arbs/extended")
+async def get_extended_arbs(include_leaders: bool = Query(True)) -> dict[str, Any]:
+    """
+    Scan Kalshi v2 spreads/totals + season leaders against Polymarket US asc/tsc/aachc markets.
+    Paced via global _kalshi_get_paced (zero 429 bursts, stale-cache safe, paper-mode only).
+    """
+    cache_key = f"ext|{include_leaders}"
+    now_ts = time.monotonic()
+    cached = _EXT_ARBS_CACHE.get(cache_key)
+    if cached and (now_ts - cached[0]) < _EXT_ARBS_TTL_SECONDS:
+        hit = dict(cached[1])
+        hit["cached"] = True
+        hit["cache_age_seconds"] = round(now_ts - cached[0], 1)
+        return hit
+
+    errors: dict[str, str] = {}
+    pm_spreads_totals: list[dict[str, Any]] = []
+    pm_leaders: list[dict[str, Any]] = []
+    ka_spreads_totals: list[dict[str, Any]] = []
+    ka_leaders: list[dict[str, Any]] = []
+
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+        # 1) Polymarket US open sports markets (asc/tsc spreads+totals, aachc season leaders)
+        seen_pm: set[str] = set()
+        for offset in range(0, 600, 200):
+            try:
+                r = await client.get(
+                    f"{POLYMARKET_US_BASE}/events",
+                    params={"active": "true", "closed": "false", "limit": 200, "offset": offset},
+                )
+                if r.status_code != 200:
+                    errors[f"pm_offset_{offset}"] = f"HTTP {r.status_code}"
+                    break
+                evs = r.json().get("events") or []
+                if not evs:
+                    break
+                for ev in evs:
+                    if str(ev.get("category") or "").lower() != "sports":
+                        continue
+                    for m in (ev.get("markets") or []):
+                        slug = str(m.get("slug") or "")
+                        if not slug or slug in seen_pm or is_blocked_combo(slug):
+                            continue
+                        seen_pm.add(slug)
+                        pfx = slug.lower().split("-")[0]
+                        title = str(m.get("question") or ev.get("title") or slug)
+                        row = {"slug": slug, "title": title, "tokens": _norm_tokens(title), "line": m.get("line"), "prefix": pfx}
+                        if pfx in ("asc", "tsc"):
+                            pm_spreads_totals.append(row)
+                        elif include_leaders and pfx == "aachc":
+                            pm_leaders.append(row)
+            except Exception as exc:
+                errors[f"pm_offset_{offset}"] = str(exc)
+                break
+
+        # 2) Kalshi v2 spreads/totals + leader series behind global pacing
+        st_series = list(KALSHI_SPREAD_TOTAL_SERIES.keys())[:6]
+        for st in st_series:
+            try:
+                r = await _kalshi_get_paced(
+                    client,
+                    f"{KALSHI_PROD_READ_BASE}/events",
+                    params={"status": "open", "with_nested_markets": "true", "series_ticker": st, "limit": 15},
+                    max_retries=2,
+                )
+                if r.status_code != 200:
+                    errors[f"ka_{st}"] = f"HTTP {r.status_code}"
+                    continue
+                for ev in (r.json().get("events") or []):
+                    for m in (ev.get("markets") or [])[:6]:
+                        tk = str(m.get("ticker") or "")
+                        if not tk or is_blocked_combo(tk):
+                            continue
+                        title = str(ev.get("title") or m.get("title") or tk)
+                        ka_spreads_totals.append({"ticker": tk, "series": st, "title": title, "tokens": _norm_tokens(title), "strike": m.get("floor_strike")})
+            except Exception as exc:
+                errors[f"ka_{st}"] = str(exc)
+
+        if include_leaders:
+            for st in ("KXNBAPTSLEADER", "KXNFLCAREERPASSYDS", "KXNFLCAREERRSHYDS", "KXNFLCAREERRECYDS"):
+                try:
+                    r = await _kalshi_get_paced(
+                        client,
+                        f"{KALSHI_PROD_READ_BASE}/events",
+                        params={"status": "open", "with_nested_markets": "true", "series_ticker": st, "limit": 10},
+                        max_retries=2,
+                    )
+                    if r.status_code != 200:
+                        continue
+                    for ev in (r.json().get("events") or []):
+                        for m in (ev.get("markets") or [])[:15]:
+                            tk = str(m.get("ticker") or "")
+                            if not tk or is_blocked_combo(tk):
+                                continue
+                            title = str(m.get("yes_sub_title") or ev.get("title") or tk)
+                            ka_leaders.append({"ticker": tk, "series": st, "title": title, "tokens": _norm_tokens(title)})
+                except Exception as exc:
+                    errors[f"ka_{st}"] = str(exc)
+
+    # Match candidates by exact token overlap (high precision: >=3 shared tokens for spreads/totals, >=2 for leaders)
+    candidate_pairs: list[dict[str, Any]] = []
+    for k in ka_spreads_totals:
+        if not k["tokens"]:
+            continue
+        for pm in pm_spreads_totals:
+            overlap = k["tokens"] & pm["tokens"]
+            if len(overlap) >= 3:
+                candidate_pairs.append({
+                    "kind": "spread_or_total",
+                    "kalshi_ticker": k["ticker"],
+                    "kalshi_title": k["title"],
+                    "polymarket_slug": pm["slug"],
+                    "polymarket_title": pm["title"],
+                    "shared_tokens": sorted(overlap)[:6],
+                })
+                if len(candidate_pairs) >= 50:
+                    break
+        if len(candidate_pairs) >= 50:
+            break
+
+    leader_pairs: list[dict[str, Any]] = []
+    if include_leaders:
+        for k in ka_leaders:
+            if not k["tokens"]:
+                continue
+            for pm in pm_leaders:
+                overlap = k["tokens"] & pm["tokens"]
+                if len(overlap) >= 2:
+                    leader_pairs.append({
+                        "kind": "season_leader",
+                        "kalshi_ticker": k["ticker"],
+                        "kalshi_title": k["title"],
+                        "polymarket_slug": pm["slug"],
+                        "polymarket_title": pm["title"],
+                        "shared_tokens": sorted(overlap)[:6],
+                    })
+                    if len(leader_pairs) >= 50:
+                        break
+            if len(leader_pairs) >= 50:
+                break
+
+    rebate_active, rebate_note = is_pm_us_rebate_active()
+    payload = {
+        "cached": False,
+        "cache_age_seconds": 0.0,
+        "ttl_seconds": int(_EXT_ARBS_TTL_SECONDS),
+        "pm_us_rebate_active": rebate_active,
+        "pm_us_rebate_multiplier": round(1.0 - PM_US_REBATE_FRACTION, 2) if rebate_active else 1.0,
+        "pm_us_rebate_note": rebate_note,
+        "scanned": {
+            "kalshi_spreads_totals": len(ka_spreads_totals),
+            "pm_spreads_totals": len(pm_spreads_totals),
+            "kalshi_leaders": len(ka_leaders),
+            "pm_leaders": len(pm_leaders),
+        },
+        "spread_total_candidates": candidate_pairs,
+        "leader_candidates": leader_pairs,
+        "errors": errors,
+        "timestamp": int(time.time()),
+    }
+    _EXT_ARBS_CACHE[cache_key] = (time.monotonic(), payload)
     return payload

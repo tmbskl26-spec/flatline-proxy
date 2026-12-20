@@ -259,6 +259,7 @@ def load_state(state_path: Path) -> dict[str, Any]:
         "crypto_last_log_at": "",
         "crypto_last_prices": {},
         "trend_history": {},
+        "prop_trend_history": {},
         "daily_paper_pnl_usd": 0.0,
     }
     if not state_path.exists():
@@ -274,6 +275,7 @@ def load_state(state_path: Path) -> dict[str, Any]:
                 "crypto_last_log_at": str(data.get("crypto_last_log_at") or ""),
                 "crypto_last_prices": dict(data.get("crypto_last_prices") or {}),
                 "trend_history": dict(data.get("trend_history") or {}),
+        "prop_trend_history": dict(data.get("prop_trend_history") or {}),
                 "daily_paper_pnl_usd": float(safe_float(data.get("daily_paper_pnl_usd")) or 0.0),
             }
     except Exception:
@@ -293,6 +295,7 @@ def save_state(state_path: Path, state: dict[str, Any]) -> None:
         "crypto_last_log_at": str(state.get("crypto_last_log_at") or ""),
         "crypto_last_prices": dict(state.get("crypto_last_prices") or {}),
         "trend_history": dict(list(dict(state.get("trend_history") or {}).items())[-500:]),
+        "prop_trend_history": dict(list(dict(state.get("prop_trend_history") or {}).items())[-500:]),
         "daily_paper_pnl_usd": round(float(safe_float(state.get("daily_paper_pnl_usd")) or 0.0), 4),
     }
     state_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -1431,6 +1434,88 @@ def sync_google_sheets(
 
 
 
+
+# ── Polymarket US PMXN-2026-6 70% API taker rebate cutoff (v6) ──
+PM_US_REBATE_EXPIRES_UTC = datetime(2027, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+PM_US_REBATE_FRACTION = 0.70
+
+
+def pm_us_rebate_multiplier(now_utc: Optional[datetime] = None) -> tuple[float, bool]:
+    """Return (fee_multiplier, rebate_active). Flips automatically to 1.00 on 2027-01-01T00:00:00Z."""
+    env_override = os.getenv("PM_US_REBATE_ACTIVE", "").strip().lower()
+    if env_override in ("true", "1", "yes"):
+        return round(1.0 - PM_US_REBATE_FRACTION, 2), True
+    if env_override in ("false", "0", "no"):
+        return 1.0, False
+    now_dt = now_utc or datetime.now(timezone.utc)
+    if now_dt < PM_US_REBATE_EXPIRES_UTC:
+        return round(1.0 - PM_US_REBATE_FRACTION, 2), True
+    return 1.0, False
+
+
+def track_kalshi_prop_trends(
+    props: list[dict[str, Any]],
+    state: dict[str, Any],
+    run_at: str,
+    max_width_cents: float = 2.0,
+    move_alert_cents: float = 5.0,
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Track rolling baselines & movers for tight-spread, high-liquidity Kalshi player props."""
+    history: dict[str, dict[str, Any]] = dict(state.get("prop_trend_history") or {})
+    movers: list[dict[str, Any]] = []
+    for p in props:
+        tk = str(p.get("ticker") or "").strip()
+        if not tk:
+            continue
+        width = p.get("width_cents")
+        try:
+            w_val = float(width) if width is not None else 99.0
+        except (TypeError, ValueError):
+            w_val = 99.0
+        if w_val > max_width_cents:
+            continue
+        ask = p.get("ask") if p.get("ask") is not None else p.get("yes_ask")
+        try:
+            ask_val = float(ask) if ask is not None else None
+        except (TypeError, ValueError):
+            ask_val = None
+        if ask_val is None or ask_val <= 0 or ask_val >= 1:
+            continue
+        prev = history.get(tk)
+        if prev and prev.get("last_ask") is not None:
+            delta_c = round((ask_val - float(prev["last_ask"])) * 100.0, 2)
+            hits = int(prev.get("hits") or 0) + 1
+            if abs(delta_c) >= move_alert_cents:
+                movers.append({
+                    "ticker": tk,
+                    "player": p.get("player"),
+                    "stat": p.get("stat"),
+                    "line": p.get("line"),
+                    "is_protected": bool(p.get("is_protected")),
+                    "prev_ask": prev["last_ask"],
+                    "curr_ask": ask_val,
+                    "move_cents": delta_c,
+                    "width_cents": w_val,
+                })
+        else:
+            delta_c = 0.0
+            hits = 1
+        history[tk] = {
+            "player": p.get("player"),
+            "stat": p.get("stat"),
+            "line": p.get("line"),
+            "is_protected": bool(p.get("is_protected")),
+            "last_ask": round(ask_val, 4),
+            "last_move_cents": delta_c,
+            "width_cents": w_val,
+            "hits": hits,
+            "updated_at": run_at,
+        }
+    # Keep state lean (cap 500 tracked props)
+    if len(history) > 500:
+        history = dict(list(history.items())[-500:])
+    return history, movers
+
 def calc_venue_fee_usd(venue: str, contracts: float, price: float) -> float:
     """Exact 2026 venue fees: Kalshi ceil(0.07*C*P*(1-P)), Polymarket US 0.0695*C*p*(1-p)."""
     p = max(0.001, min(0.999, float(price)))
@@ -1439,7 +1524,8 @@ def calc_venue_fee_usd(venue: str, contracts: float, price: float) -> float:
     if "kalshi" in v:
         return math.ceil(0.07 * c * p * (1.0 - p) * 100.0) / 100.0
     if "poly" in v:
-        return round(0.0695 * c * p * (1.0 - p), 4)
+        mult, _ = pm_us_rebate_multiplier()
+    return round(0.0695 * c * p * (1.0 - p) * mult, 4)
     return 0.0
 
 
@@ -1685,6 +1771,18 @@ def main() -> int:
     raw_arbs_cnt = len(arbs_data.get("arbs") or []) if isinstance(arbs_data, dict) else 0
     # Trend tracking & strictly paper-only order queue
     updated_trends = update_trend_history(snapshot, state, run_at=run_at)
+    # v6: Track rolling baselines & >=5c movers across tight-spread Kalshi player props
+    live_props_list: list[dict[str, Any]] = []
+    try:
+        with httpx.Client(timeout=25.0) as _pc:
+            _pr = _pc.get(f"{proxy_base_url.rstrip('/')}/props", params={"sport": "all", "stat": "all", "limit": 100})
+            if _pr.status_code == 200:
+                _pd = _pr.json()
+                live_props_list = list(_pd.get("props") or []) if isinstance(_pd, dict) else []
+    except Exception:
+        live_props_list = []
+    updated_prop_trends, prop_movers = track_kalshi_prop_trends(live_props_list, state, run_at=run_at)
+    rebate_mult, rebate_on = pm_us_rebate_multiplier()
     daily_paper_pnl = float(safe_float(state.get("daily_paper_pnl_usd")) or 0.0)
     paper_orders = build_paper_order_queue(
         fresh_arbs,
@@ -1700,7 +1798,7 @@ def main() -> int:
     edge_fv_status = (snapshot.get("edge_fairvalue") or {}).get("status")
 
     summary: dict[str, Any] = {
-        "version": "v5",
+        "version": "v6",
         "run_at": run_at,
         "guardrails": guardrails,
         "discovery_config": {
@@ -1726,6 +1824,11 @@ def main() -> int:
         },
         "trend_summary": {
             "trends_tracked": len(updated_trends),
+            "props_tracked": len(updated_prop_trends),
+            "prop_movers_detected": len(prop_movers),
+            "prop_movers": prop_movers[:10],
+            "pm_us_rebate_active": rebate_on,
+            "pm_us_rebate_multiplier": rebate_mult,
             "dips_detected": len(dip_rows),
             "edges_detected": len(edge_rows),
             "hedges_detected": len(fresh_hedges),
@@ -1770,6 +1873,7 @@ def main() -> int:
             if not dry_run:
                 state["market_baselines"] = updated_baselines
                 state["trend_history"] = updated_trends
+                state["prop_trend_history"] = updated_prop_trends
                 if logged_arb_keys:
                     state["logged_arb_keys"] = list(seen_arb_keys | set(logged_arb_keys))
                 if dip_rows:
@@ -1790,6 +1894,7 @@ def main() -> int:
             if res["sent"] > 0 and not res["errors"]:
                 state["market_baselines"] = updated_baselines
                 state["trend_history"] = updated_trends
+                state["prop_trend_history"] = updated_prop_trends
                 state["logged_arb_keys"] = list(seen_arb_keys | {a["_dedupe_key"] for a in arb_and_hedge_rows})
                 state["logged_dip_keys"] = list(set(state.get("logged_dip_keys") or []) | {d["_dedupe_key"] for d in dip_rows})
                 state["logged_edge_keys"] = list(set(state.get("logged_edge_keys") or []) | {e["_dedupe_key"] for e in edge_rows})
@@ -1800,6 +1905,7 @@ def main() -> int:
         else:
             state["market_baselines"] = updated_baselines
             state["trend_history"] = updated_trends
+            state["prop_trend_history"] = updated_prop_trends
             save_state(state_path, state)
             summary["sheets_sync"] = {"mode": "webhook", "result": {"sent": 0, "reason": "nothing_new_to_log"}}
     else:

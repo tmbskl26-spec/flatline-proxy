@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v8.2 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v8.3 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -566,7 +566,7 @@ function rSp(){
     $('prTierPills').querySelectorAll('button').forEach(function(b){b.onclick=function(){prTier=b.dataset.ptier;spLim=30;rSp();};});
   }
   if($('spStatPills')){
-    $('spStatPills').innerHTML=['All','Live','Upcoming'].map(function(s){return '<button class="pill g'+(spS==s?' on':'')+'" data-s="'+s+'">'+s+'</button>';}).join('');
+    $('spStatPills').innerHTML=['All','Live','Next 24h','Paired Only','Upcoming'].map(function(s){return '<button class="pill g'+(spS==s?' on':'')+'" data-s="'+s+'">'+s+'</button>';}).join('');
     $('spStatPills').querySelectorAll('button').forEach(function(b){b.onclick=function(){spS=b.dataset.s;spLim=30;rSp();};});
   }
   if($('spPills')){
@@ -596,7 +596,11 @@ function rSp(){
       if(propStat!=='Protected Only'&&String(r.stat||r.t||'').toLowerCase().indexOf(propStat.toLowerCase())<0)return 0;
     }
     if(spF!='All Sports'&&r.sp!=spF)return 0;
-    if(spS!='All'&&r.st!=spS)return 0;
+    var _nowF=Date.now();
+if(spS==='Live'&&!(r.st==='Live'||(r.ts>0&&r.ts<=_nowF)))return 0;
+if(spS==='Next 24h'&&!(r.ts>0&&r.ts<=_nowF+86400000))return 0;
+if(spS==='Paired Only'&&!(r.tier===1||r.tier===3||r.kind==='Arb'||r.arb))return 0;
+if(spS==='Upcoming'&&r.st!=='Upcoming')return 0;
     if(q&&(r.t+' '+r.sub+' '+r.sp+' '+r.v+' '+r.id).toLowerCase().indexOf(q)<0)return 0;
     return 1;
   });
