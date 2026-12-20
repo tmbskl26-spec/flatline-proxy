@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v8.1 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v8.3 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -153,10 +153,12 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div id="bkOut" class="sub" style="margin-top:8px"><span class="mut">Enter a Kalshi ticker or Poly US slug, or click <strong>Depth</strong> on any event card.</span></div>
 </div>
 <div class="panel">
-<div class="btw"><div><h3>Sharp Fair Value Check</h3><div class="mut"><span class="mono">POST /edge/fairvalue</span> — Devigged sharp price vs. contract</div></div><button class="btn bp bsm" id="fvBtn" type="button">Fair Value</button></div>
-<div class="grid g4" style="margin-top:8px"><div><label class="mut">Book</label><select class="inp" id="fvBook"><option>Pinnacle</option><option>DraftKings</option><option>FanDuel</option></select></div><div><label class="mut">Sharp A (Am)</label><input class="inp" id="fvA" type="number" value="-115"></div><div><label class="mut">Sharp B (Am)</label><input class="inp" id="fvB" type="number" value="-105"></div><div><label class="mut">Mkt Ask (¢)</label><input class="inp" id="fvM" type="number" value="50" min="1" max="99"></div></div>
-<div id="fvOut" class="sub" style="margin-top:8px"></div>
-<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--l)"><div class="btw"><strong style="font-size:12px">Live Sharp Odds (<span class="mono">GET /sharp/odds</span>)</strong><button class="btn bsm" id="shBtn" type="button">Load Sharp Odds</button></div><div id="shList" style="display:flex;flex-direction:column;gap:4px;margin-top:6px;max-height:170px;overflow-y:auto"><span class="mut" style="font-size:11px">Click Load Sharp Odds to fetch live SharpAPI lines.</span></div></div>
+<div class="btw"><div><h3>Kalshi v2 ↔ Poly US Pairing</h3><div class="mut">Strictly Kalshi &amp; Polymarket US — no sportsbooks</div></div><span class="tag ok">2 Venues Only</span></div>
+<div class="sub" style="margin-top:8px;font-size:12px;line-height:1.5">
+<div><strong>ARB (Net ROI &gt; 0%):</strong> Opposite sides sum under $1.00 after exact 2026 venue fees — lock profit across both venues.</div>
+<div style="margin-top:4px"><strong>HEDGE / LOW-HOLD (-2% to 0%):</strong> Near-breakeven opposite legs for hedging or clearing positions cleanly.</div>
+<div style="margin-top:4px" class="mut">Every pairable event shows both <strong>Kalshi</strong> and <strong>Poly US</strong> prices + per-leg fees side by side in the Priority Edge Board and <span class="mono">/arbs</span> panel above.</div>
+</div>
 </div>
 </div>
 <div class="grid g2">
@@ -287,7 +289,7 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="grid g3">
 <div class="sub">
 <div class="btw"><strong>1-Click Deep Links</strong><span class="b bg">Connected</span></div>
-<div class="mut" style="margin-top:4px">Kalshi v2 + Polymarket US direct contract URLs. DraftKings/FanDuel benchmark only (Texas rule).</div>
+<div class="mut" style="margin-top:4px">Kalshi v2 + Polymarket US direct contract URLs only (Texas/US compliant).</div>
 </div>
 <div class="sub">
 <div class="btw"><strong>Azure Read-Only Proxy</strong><span class="b bg">Connected</span></div>
@@ -522,8 +524,14 @@ function buildBoardRows(){
     });
   });
   rows.sort(function(a,b){
+    var now=Date.now();
+    var aLive=(a.st==='Live')||(a.ts>0&&a.ts<=now);
+    var bLive=(b.st==='Live')||(b.ts>0&&b.ts<=now);
+    if(aLive!==bLive)return aLive?-1:1;
+    var aTs=(a.ts&&a.ts>0)?a.ts:9e15;
+    var bTs=(b.ts&&b.ts>0)?b.ts:9e15;
+    if(aTs!==bTs)return aTs-bTs;
     if(a.tier!==b.tier)return a.tier-b.tier;
-    if(a.tier===5&&a.ts!==b.ts)return a.ts-b.ts;
     if(b.score!==a.score)return b.score-a.score;
     return (b.liq||0)-(a.liq||0);
   });
@@ -558,7 +566,7 @@ function rSp(){
     $('prTierPills').querySelectorAll('button').forEach(function(b){b.onclick=function(){prTier=b.dataset.ptier;spLim=30;rSp();};});
   }
   if($('spStatPills')){
-    $('spStatPills').innerHTML=['All','Live','Upcoming'].map(function(s){return '<button class="pill g'+(spS==s?' on':'')+'" data-s="'+s+'">'+s+'</button>';}).join('');
+    $('spStatPills').innerHTML=['All','Live','Next 24h','Paired Only','Upcoming'].map(function(s){return '<button class="pill g'+(spS==s?' on':'')+'" data-s="'+s+'">'+s+'</button>';}).join('');
     $('spStatPills').querySelectorAll('button').forEach(function(b){b.onclick=function(){spS=b.dataset.s;spLim=30;rSp();};});
   }
   if($('spPills')){
@@ -588,7 +596,11 @@ function rSp(){
       if(propStat!=='Protected Only'&&String(r.stat||r.t||'').toLowerCase().indexOf(propStat.toLowerCase())<0)return 0;
     }
     if(spF!='All Sports'&&r.sp!=spF)return 0;
-    if(spS!='All'&&r.st!=spS)return 0;
+    var _nowF=Date.now();
+if(spS==='Live'&&!(r.st==='Live'||(r.ts>0&&r.ts<=_nowF)))return 0;
+if(spS==='Next 24h'&&!(r.ts>0&&r.ts<=_nowF+86400000))return 0;
+if(spS==='Paired Only'&&!(r.tier===1||r.tier===3||r.kind==='Arb'||r.arb))return 0;
+if(spS==='Upcoming'&&r.st!=='Upcoming')return 0;
     if(q&&(r.t+' '+r.sub+' '+r.sp+' '+r.v+' '+r.id).toLowerCase().indexOf(q)<0)return 0;
     return 1;
   });
@@ -644,18 +656,20 @@ function loadInventory(attempt){
     rInv();
   });
 }
-function loadProps(){
-  PROP_NOTE='Loading live player props from GET /props…';
+function loadProps(retry){
+  retry=retry||0;
+  PROP_NOTE=retry?'Retrying live player props from GET /props…':'Loading live player props from GET /props…';
   if(prTier==='Player Props')rSp();
   var sp=(spF&&spF!=='All Sports')?spF.toLowerCase():'all';
   var qs='?sport='+encodeURIComponent(sp)+'&limit=100'+(propStat!=='All'&&propStat!=='Protected Only'?'&stat='+encodeURIComponent(propStat):'');
-  getJ(getPx()+'/props'+qs,12000).then(function(d){
-    PROP_ROWS=Array.isArray(d)?d:(d.props||d.items||[]);
-    PROP_NOTE=PROP_ROWS.length?('Loaded '+PROP_ROWS.length+' live player props.'):'No player props returned right now.';
+  getJ(getPx()+'/props'+qs,30000).then(function(d){
+    var rows=Array.isArray(d)?d:(d.props||d.items||[]);
+    if(rows.length||!PROP_ROWS.length)PROP_ROWS=rows;
+    PROP_NOTE=PROP_ROWS.length?('Loaded '+PROP_ROWS.length+' live player props (Kalshi v2).'):'No player props returned right now.';
     rSp();
   }).catch(function(e){
-    PROP_ROWS=[];
-    PROP_NOTE='Player Props endpoint offline ('+(e&&e.message==='HTTP 404'?'deploy proxy_upgrades_v8.py to activate GET /props':(e&&e.message||'offline'))+').';
+    if(retry<1){setTimeout(function(){loadProps(retry+1);},1500);return;}
+    PROP_NOTE=PROP_ROWS.length?('Showing cached '+PROP_ROWS.length+' player props (refresh timed out).'):('Player Props temporarily busy ('+(e&&e.message||'timeout')+') — click Load Props to retry.');
     if(prTier==='Player Props')rSp();
   });
 }
@@ -785,6 +799,25 @@ $('kPnl').textContent=(tot>=0?'+':'')+'$'+tot.toFixed(2);
 var ac=cc?cs/cc:0;$('kClv').textContent='Avg CLV: '+(ac>=0?'+':'')+ac.toFixed(1)+'%';
 var c=0,l=['Start'],v=[0];BASE_LG.forEach(function(r,i){c+=r.pl;l.push('#'+(i+1));v.push(c);});svg('plSvg',l,v,'#22d3ee');
 }
+function parseExpTs(o){
+  if(!o)return 0;
+  var raw=o.expiration_time||o.expected_expiration_time||o.close_time||o.occurrence_datetime||o.end_date||'';
+  if(raw){var d=Date.parse(raw);if(!isNaN(d))return d;}
+  var txt=String(o.event_title||o.event||o.title||'');
+  var m=txt.match(/([A-Za-z]+\s+\d{1,2},\s+\d{4})\s+at\s+(\d{1,2}:\d{2})\s*(AM|PM)\s*(ET|EST|EDT|UTC)/i);
+  if(m){
+    var tz=/UTC/i.test(m[4])?' UTC':' EST';
+    var d2=Date.parse(m[1]+' '+m[2]+' '+m[3]+tz);
+    if(!isNaN(d2))return d2;
+  }
+  var tk=String(o.kalshi_ticker||o.ticker||'');
+  var m3=tk.match(/(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d{2})/i);
+  if(m3){
+    var d3=Date.parse(m3[3]+' '+m3[2]+' 20'+m3[1]+' 23:59:00 EST');
+    if(!isNaN(d3))return d3;
+  }
+  return 0;
+}
 function scanArbs(){
 var px=getPx(),st=$('arbsStatus'),list=$('arbsList'),meta=$('arbsMeta');
 st.textContent='Scanning 6,000+ contracts across Kalshi & Polymarket US (~15–20s)…';list.innerHTML='';if(meta)meta.innerHTML='';
@@ -803,6 +836,15 @@ if(meta&&(sc.sports||sc.crypto||sc.finance)){
   }).join('')+'</div>';
 }
 var items=Array.isArray(d)?d:(d.arbs||d.matches||[]);
+var _nowArb=Date.now();
+items.sort(function(a,b){
+  var ta=parseExpTs(a),tb=parseExpTs(b);
+  var la=(ta>0&&ta<=_nowArb),lb=(tb>0&&tb<=_nowArb);
+  if(la!==lb)return la?-1:1;
+  var sa=(ta>0?ta:9e15),sb=(tb>0?tb:9e15);
+  if(sa!==sb)return sa-sb;
+  return Number(b.net_roi_pct||0)-Number(a.net_roi_pct||0);
+});
 if(items.length){
   var existing={};SP_EV.forEach(function(e){existing[e.id]=1;});
   items.slice(0,20).forEach(function(a){
@@ -810,7 +852,7 @@ if(items.length){
     var sp=detSp((a.event_title||'')+' '+(a.kalshi_ticker||'')+' '+(a.polymarket_slug||''));
     if(!sp)return;
     var pAsk=a.legs&&a.legs.polymarket_us&&a.legs.polymarket_us.vwap_price?+a.legs.polymarket_us.vwap_price:0;
-    SP_EV.unshift({v:'Polymarket US',id:id,sp:sp,st:'Live',kind:'Games',arb:1,t:a.event_title||a.event||id,u:pUrl(a.polymarket_slug||a.poly_slug,''),mk:[[id,a.kalshi_title||'Matched Line',pAsk,pAsk]]});
+    var _ats=parseExpTs(a);SP_EV.unshift({v:'Polymarket US',id:id,sp:sp,st:(_ats>0&&_ats<=Date.now())?'Live':'Upcoming',ts:_ats,kind:'Games',arb:1,t:a.event_title||a.event||id,u:pUrl(a.polymarket_slug||a.poly_slug,''),mk:[[id,a.kalshi_title||'Matched Line',pAsk,pAsk]]});
     existing[id]=1;
   });
   rSp();
@@ -825,7 +867,7 @@ var mk=a.market_kind?String(a.market_kind).replace(/_/g,' '):'';
 var ln=(a.line!==null&&a.line!==undefined&&a.line!=='')?(' · Line '+a.line):'';
 var stk=a.max_fillable_stake_usd!=null?a.max_fillable_stake_usd:(a.total_stake||100);
 var roi=Number(a.net_roi_pct||0);
-return '<div class="ev"><div class="btw"><div style="flex:1;min-width:200px"><div class="row" style="gap:5px;margin-bottom:3px"><span class="b bc">'+esc(a.category||'sports')+'</span>'+(mk?'<span class="b">'+esc(mk)+esc(ln)+'</span>':'')+'<span class="b '+(roi>=0?'bg':'ba')+'">Net ROI: '+roi.toFixed(2)+'%</span></div><strong>'+esc(ttl)+'</strong><div style="margin:3px 0">'+arbLegsHtml(a)+'</div><div class="mut mono" style="font-size:11px">Max Fill $'+Number(stk).toFixed(0)+' · Total Fee $'+Number(a.total_fees_usd||0).toFixed(2)+' · Bet First: <span class="acc">'+esc(a.bet_first||'kalshi')+'</span> · Risk: '+(a.fill_risk_score!=null?a.fill_risk_score+'/10':'—')+'</div></div><div class="row" style="gap:4px"><button type="button" class="btn btg bsm" data-alog="'+idx+'">Log Arb Snapshot</button><button type="button" class="btn bsm" data-abk="1" data-ak="'+esc(a.kalshi_ticker||'')+'" data-ap="'+esc(a.polymarket_slug||a.poly_slug||'')+'" data-as="'+Number(stk||100)+'">Depth</button><button type="button" class="btn bp bsm" data-obp="'+esc(up)+'" data-obk="'+esc(uk)+'">Open Both Legs ↗</button></div></div></div>';
+return '<div class="ev"><div class="btw"><div style="flex:1;min-width:200px"><div class="row" style="gap:5px;margin-bottom:3px">'+(parseExpTs(a)>0&&parseExpTs(a)<=Date.now()?'<span class="b bg">LIVE</span>':(parseExpTs(a)>0?'<span class="b">Exp: '+esc(fmtTs(new Date(parseExpTs(a)).toISOString()))+'</span>':''))+'<span class="b '+(roi>0?'bg':'ba')+'">'+(roi>0?'PAIRED ARB':'HEDGE / LOW-HOLD')+'</span>'+(mk?'<span class="b">'+esc(mk)+esc(ln)+'</span>':'')+'<span class="b '+(roi>0?'bg':'ba')+'">Net ROI: '+roi.toFixed(2)+'%</span></div><strong>'+esc(ttl)+'</strong><div style="margin:3px 0">'+arbLegsHtml(a)+'</div><div class="mut mono" style="font-size:11px">Max Fill $'+Number(stk).toFixed(0)+' · Total Fee $'+Number(a.total_fees_usd||0).toFixed(2)+' · Bet First: <span class="acc">'+esc(a.bet_first||'kalshi')+'</span> · Risk: '+(a.fill_risk_score!=null?a.fill_risk_score+'/10':'—')+'</div></div><div class="row" style="gap:4px"><button type="button" class="btn btg bsm" data-alog="'+idx+'">Log Arb Snapshot</button><button type="button" class="btn bsm" data-abk="1" data-ak="'+esc(a.kalshi_ticker||'')+'" data-ap="'+esc(a.polymarket_slug||a.poly_slug||'')+'" data-as="'+Number(stk||100)+'">Depth</button><button type="button" class="btn bp bsm" data-obp="'+esc(up)+'" data-obk="'+esc(uk)+'">Open Both Legs ↗</button></div></div></div>';
 }).join('');
 list.querySelectorAll('[data-alog]').forEach(function(b){b.onclick=function(){
 var a=(window._arbItems||[])[+b.dataset.alog];if(!a)return;
@@ -1189,9 +1231,9 @@ toast('Opening Poly US + Kalshi legs (Bet First shown above)');
 $('pxTest').onclick=function(){setPx($('pxInp').value);refLive();toast('Testing proxy…');};
 $('pxReset').onclick=function(){setPx('');$('pxInp').value=DEF_PX;refLive();toast('Reset to default proxy');};
 $('csvBtn').onclick=function(){var csv='Date,Venue,Pick,EntryAsk,Spread,Fee,Close,CLV%,Stake,PnL,Status\n'+getLg().map(function(r){return [r.d,r.v,'"'+String(r.p).replace(/"/g,'""')+'"',r.ea,r.sp,r.fe,r.cl,clvPct(r.ea,r.cl),r.st,r.pl,r.s].join(',');}).join('\n');var a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);a.download='flatline_ledger.csv';a.click();};
-if($('injBtn'))$('injBtn').onclick=checkInjuries;if($('injClr'))$('injClr').onclick=function(){$('injBox').style.display='none';};if($('bkBtn'))$('bkBtn').onclick=checkBook;if($('fvBtn'))$('fvBtn').onclick=checkFairValue;if($('shBtn'))$('shBtn').onclick=loadSharpOdds;['fvA','fvB','fvM'].forEach(function(i){var el=$(i);if(el)el.oninput=function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');};});var _al=getAlRules();if($('alRoi'))$('alRoi').value=_al.min_net_roi_pct;if($('alDep'))$('alDep').value=_al.min_depth_usd;if($('alDip'))$('alDip').value=_al.min_dip_cents;if($('alSaveBtn'))$('alSaveBtn').onclick=saveAlRules;if($('alTestBtn'))$('alTestBtn').onclick=testAlerts;if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
-sr(rSp);sr(rGdSp);sr(cArb);sr(rCats);sr(function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');});sr(cHedge);sr(rCr);sr(cCrProj);sr(rCrSp);sr(rSt);sr(cSt);sr(rLg);
-setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}try{scanArbs();}catch(e){}try{loadCatalysts('');}catch(e){}try{loadSharpOdds();}catch(e){}try{loadInventory();}catch(e){}try{loadProps();}catch(e){}},150);
+if($('injBtn'))$('injBtn').onclick=checkInjuries;if($('injClr'))$('injClr').onclick=function(){$('injBox').style.display='none';};if($('bkBtn'))$('bkBtn').onclick=checkBook;['fvA','fvB','fvM'].forEach(function(i){var el=$(i);if(el)el.oninput=function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');};});var _al=getAlRules();if($('alRoi'))$('alRoi').value=_al.min_net_roi_pct;if($('alDep'))$('alDep').value=_al.min_depth_usd;if($('alDip'))$('alDip').value=_al.min_dip_cents;if($('alSaveBtn'))$('alSaveBtn').onclick=saveAlRules;if($('alTestBtn'))$('alTestBtn').onclick=testAlerts;if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
+sr(rSp);sr(rGdSp);sr(cArb);sr(rCats);sr(cHedge);sr(rCr);sr(cCrProj);sr(rCrSp);sr(rSt);sr(cSt);sr(rLg);
+setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);
 }
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
 })();
