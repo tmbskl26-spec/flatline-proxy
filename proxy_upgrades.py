@@ -1,5 +1,5 @@
 """
-FlatLine Pro — $0 Backend Upgrade Router v8.1 (proxy_upgrades_v8_1.py)
+FlatLine Pro — $0 Backend Upgrade Router v8.2 (proxy_upgrades_v8_2.py)
 Drop-in FastAPI APIRouter for tmbskl26-spec/flatline-proxy.
 
 Compliance & Guardrails:
@@ -2109,7 +2109,7 @@ async def upgrades_health() -> dict[str, Any]:
     rebate_active, rebate_note = get_pm_us_rebate_status()
     return {
         "ok": True,
-        "version": "v8.1",
+        "version": "v8.2",
         "execution_mode": EXECUTION_MODE,
         "kalshi_use_demo": KALSHI_USE_DEMO,
         "kalshi_orders_path": KALSHI_V2_ORDERS_PATH,
@@ -2159,11 +2159,69 @@ KALSHI_PROP_SERIES: dict[str, dict[str, list[str]]] = {
 
 _PRECISE_PROP_SERIES = {"nba": ["KXNBATOTALPRECISE"], "nfl": ["KXNFLPASSYDSPRECISE"]}
 
+
+# ── Global process-wide Kalshi v2 rate limiter (v8.2) ──
+# Prevents /arbs, /props, and /sports/inventory from bursting into Kalshi simultaneously
+# from Azure Container Apps' shared outbound IP.
+import random as _random
+
+_KALSHI_GATE_LOCK: Optional[asyncio.Lock] = None
+_KALSHI_NEXT_ALLOWED_MONO: float = 0.0
+_KALSHI_MIN_SPACING_S: float = 0.28
+_KALSHI_LAST_GOOD_SERIES: dict[str, Any] = {}  # series_key -> last successful response or (ev_n, mk_n)
+
+
+def _get_kalshi_gate_lock() -> asyncio.Lock:
+    global _KALSHI_GATE_LOCK
+    if _KALSHI_GATE_LOCK is None:
+        _KALSHI_GATE_LOCK = asyncio.Lock()
+    return _KALSHI_GATE_LOCK
+
+
+async def _kalshi_get_paced(
+    client: httpx.AsyncClient,
+    url: str,
+    params: Optional[dict[str, Any]] = None,
+    max_retries: int = 3,
+) -> httpx.Response:
+    """Process-wide paced GET for Kalshi v2 with Retry-After + exponential backoff + jitter."""
+    global _KALSHI_NEXT_ALLOWED_MONO
+    lock = _get_kalshi_gate_lock()
+    last_resp: Optional[httpx.Response] = None
+    for attempt in range(max_retries + 1):
+        async with lock:
+            now = time.monotonic()
+            wait_s = _KALSHI_NEXT_ALLOWED_MONO - now
+            if wait_s > 0:
+                await asyncio.sleep(wait_s)
+            _KALSHI_NEXT_ALLOWED_MONO = time.monotonic() + _KALSHI_MIN_SPACING_S
+        resp = await client.get(url, params=params)
+        last_resp = resp
+        pace_s = compute_kalshi_rate_limit_sleep(resp.headers)
+        if pace_s > 0:
+            async with lock:
+                _KALSHI_NEXT_ALLOWED_MONO = max(_KALSHI_NEXT_ALLOWED_MONO, time.monotonic() + pace_s)
+        if resp.status_code != 429:
+            return resp
+        retry_after_raw = resp.headers.get("Retry-After")
+        backoff_s = min(6.0, 0.8 * (2 ** attempt)) + _random.uniform(0.05, 0.35)
+        if retry_after_raw:
+            try:
+                backoff_s = max(backoff_s, min(8.0, float(retry_after_raw)))
+            except ValueError:
+                pass
+        async with lock:
+            _KALSHI_NEXT_ALLOWED_MONO = max(_KALSHI_NEXT_ALLOWED_MONO, time.monotonic() + backoff_s)
+        if attempt < max_retries:
+            await asyncio.sleep(backoff_s)
+    return last_resp  # type: ignore[return-value]
+
+
 _PROPS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
-_PROPS_TTL_SECONDS = 60.0
+_PROPS_TTL_SECONDS = 120.0
 
 _INVENTORY_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
-_INVENTORY_TTL_SECONDS = 120.0
+_INVENTORY_TTL_SECONDS = 300.0
 
 _ESPN_INJURY_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
 _ESPN_INJURY_TTL_SECONDS = 180.0
@@ -2273,13 +2331,11 @@ async def get_player_props(
             async with ka_sem:
                 await asyncio.sleep(0.18)
                 try:
-                    resp = await client.get(url, params=params)
-                    pace_s = compute_kalshi_rate_limit_sleep(resp.headers)
-                    if pace_s > 0:
-                        await asyncio.sleep(pace_s)
-                    if resp.status_code == 429:
-                        await asyncio.sleep(0.75)
-                        resp = await client.get(url, params=params)
+                    resp = await _kalshi_get_paced(client, url, params=params, max_retries=2)
+                    if resp.status_code == 200:
+                        _KALSHI_LAST_GOOD_SERIES[f"props:{st_ticker}"] = resp
+                    elif resp.status_code == 429 and f"props:{st_ticker}" in _KALSHI_LAST_GOOD_SERIES:
+                        return sp, st_name, st_ticker, _KALSHI_LAST_GOOD_SERIES[f"props:{st_ticker}"]
                     return sp, st_name, st_ticker, resp
                 except Exception as exc:
                     return sp, st_name, st_ticker, exc
@@ -2447,24 +2503,34 @@ async def sports_inventory() -> dict[str, Any]:
 
         async def _count_series(group: str, st: str) -> tuple[str, str, int, int, Optional[str]]:
             async with ka_sem:
-                await asyncio.sleep(0.18)
                 try:
-                    r = await client.get(
+                    r = await _kalshi_get_paced(
+                        client,
                         f"{KALSHI_PROD_READ_BASE}/events",
                         params={"status": "open", "with_nested_markets": "true", "series_ticker": st, "limit": 25},
+                        max_retries=2,
                     )
                     if r.status_code != 200:
+                        cached_pair = _KALSHI_LAST_GOOD_SERIES.get(f"inv:{st}")
+                        if cached_pair is not None:
+                            return group, st, cached_pair[0], cached_pair[1], f"HTTP {r.status_code} (stale_cache)"
                         return group, st, 0, 0, f"HTTP {r.status_code}"
                     evs = r.json().get("events") or []
-                    return group, st, len(evs), sum(len(e.get("markets") or []) for e in evs), None
+                    ev_n, mk_n = len(evs), sum(len(e.get("markets") or []) for e in evs)
+                    _KALSHI_LAST_GOOD_SERIES[f"inv:{st}"] = (ev_n, mk_n)
+                    return group, st, ev_n, mk_n, None
                 except Exception as exc:
+                    cached_pair = _KALSHI_LAST_GOOD_SERIES.get(f"inv:{st}")
+                    if cached_pair is not None:
+                        return group, st, cached_pair[0], cached_pair[1], f"{exc} (stale_cache)"
                     return group, st, 0, 0, str(exc)
 
         counts = await asyncio.gather(*[_count_series(g, s) for g, s in group_series])
         for g, st, ev_n, mk_n, err in counts:
             if err:
                 errors[f"ka_{st}"] = err
-                continue
+                if "stale_cache" not in err:
+                    continue
             ka_counts[g]["events"] += ev_n
             ka_counts[g]["markets"] += mk_n
 
