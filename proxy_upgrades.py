@@ -31,7 +31,7 @@ from typing import Any, Literal, Optional
 import httpx
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
-from arb_side_guard_v8_4 import classify_opportunity
+from arb_side_guard_v8_4 import classify_opportunity, classify_volume_tier
 
 router = APIRouter(tags=["flatline-upgrades"])
 
@@ -1360,10 +1360,13 @@ async def scan_arbs(
                 if guard.classification == "ANOMALY_QUARANTINED":
                     p_tier = "ANOMALY_QUARANTINED"
                     p_score = 0
+                vol_meta = classify_volume_tier(matched_c, max_width)
                 opportunities.append({
                     "classification": guard.classification,
                     "guaranteed_profit": guard.guaranteed_profit,
                     "guard_reasons": guard.reasons,
+                    "volume_tier": vol_meta["volume_tier"],
+                    "execution_note": vol_meta["execution_note"],
                     "priority_score": p_score,
                     "priority_tier": p_tier,
                     "hold_pct": hold_pct,
@@ -2424,9 +2427,12 @@ async def get_player_props(
                     injury_flag=inj_flag,
                     volume=max(volume, oi),
                 )
+                vol_meta = classify_volume_tier(max(volume, oi), spread_cents)
                 props.append({
                     "priority_score": p_score,
                     "priority_tier": p_tier,
+                    "volume_tier": vol_meta["volume_tier"],
+                    "execution_note": vol_meta["execution_note"],
                     "sport": sp,
                     "stat": st_name,
                     "series_ticker": st_ticker,

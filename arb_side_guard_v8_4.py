@@ -21,6 +21,12 @@ ANOMALY_QUARANTINED = "ANOMALY_QUARANTINED"  # Side inversion, stale/empty leg, 
 SINGLE_VENUE_EDGE = "SINGLE_VENUE_EDGE"  # Crypto buckets, perps, stocks, macro, single-venue props
 PASS_WIDE = "PASS_WIDE"                  # Verified opposite legs, hold too wide (<-2.0%)
 
+# Volume / liquidity tier constants (execution guidance)
+HIGH_LIQ = "HIGH_LIQ"                    # >=1,000 contracts and <=2.0c spread
+MM_QUOTED = "MM_QUOTED"                  # <1,000 contracts and <=2.0c spread
+WIDE_HIGH_VOL = "WIDE_HIGH_VOL"          # >=1,000 contracts and >2.0c spread
+THIN_MAKER_ONLY = "THIN_MAKER_ONLY"      # <1,000 contracts and (>2.0c spread or missing)
+
 # Sanity ceilings for non-quarantined sports arbs (fraction of stake)
 MAX_PLAUSIBLE_SPORTS_ARB_ROI_PCT = 12.0  # >12% on 2-way sports requires manual audit
 MAX_HEDGE_HOLD_LOSS_PCT = -2.0           # Tighter than -2.0% flagged as POTENTIAL_HEDGE
@@ -272,6 +278,38 @@ def classify_opportunity(
         pm_effective_team=p_eff,
         reasons=reasons or ["Verified opposite legs, but hold exceeds -2.0% threshold."],
     )
+
+
+def classify_volume_tier(
+    volume: Optional[float],
+    market_width_cents: Optional[float],
+    high_vol_threshold: float = 1000.0,
+    tight_spread_cents: float = 2.0,
+) -> dict[str, str]:
+    """Classify execution/liquidity tier from volume (or depth) and spread in cents."""
+    vol = float(volume or 0.0)
+    is_high_vol = vol >= high_vol_threshold
+    is_tight = market_width_cents is not None and float(market_width_cents) <= tight_spread_cents
+
+    if is_high_vol and is_tight:
+        return {
+            "volume_tier": HIGH_LIQ,
+            "execution_note": "High volume + tight spread (<=2c); safe for taker entries or hedges.",
+        }
+    if (not is_high_vol) and is_tight:
+        return {
+            "volume_tier": MM_QUOTED,
+            "execution_note": "Tight MM-quoted spread (<=2c) despite low volume; check fillable depth before sizing.",
+        }
+    if is_high_vol and (not is_tight):
+        return {
+            "volume_tier": WIDE_HIGH_VOL,
+            "execution_note": "High volume but wide spread (>2c); prefer resting limit (maker) orders.",
+        }
+    return {
+        "volume_tier": THIN_MAKER_ONLY,
+        "execution_note": "Low volume & wide/missing spread; never cross the ask - use resting limit orders only.",
+    }
 
 
 if __name__ == "__main__":
