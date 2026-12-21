@@ -5,6 +5,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY proxy_server.py .
 COPY proxy_upgrades.py .
 COPY arb_side_guard_v8_4.py .
+COPY edge_scanners_v8_5.py .
 COPY index.html .
 EXPOSE 8000
 CMD ["uvicorn", "proxy_server:app", "--host", "0.0.0.0", "--port", "8000"]
