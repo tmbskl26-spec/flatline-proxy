@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v8.7 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v8.8 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -186,9 +186,9 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 </div>
 <div class="grid g2">
 <div class="panel">
-<div class="btw"><div><h3>Order-Book Depth Check</h3><div class="mut">Live <span class="mono">GET /book/check</span> — Max fillable, VWAP, slippage &amp; net ROI</div></div><button class="btn bp bsm" id="bkBtn" type="button">Depth Check</button></div>
+<div class="btw"><div><h3>Order-Book Depth Check</h3><div class="mut">Live <span class="mono">GET /book/check</span> — Max fillable, VWAP, slippage &amp; net ROI</div></div><button class="btn bp bsm" id="bkBtn" type="button">Depth Check</button><button class="btn bsm" id="bkTopBtn" type="button">Top-5 Book</button></div>
 <div class="grid g3" style="margin-top:8px"><div><label class="mut">Kalshi Ticker</label><input class="inp mono" id="bkK" placeholder="e.g. KXBTC15M" style="font-size:11px"></div><div><label class="mut">Poly US Slug</label><input class="inp mono" id="bkP" placeholder="event/market slug" style="font-size:11px"></div><div><label class="mut">Stake ($)</label><input class="inp" id="bkS" type="number" value="100" min="1"></div></div>
-<div id="bkOut" class="sub" style="margin-top:8px"><span class="mut">Enter a Kalshi ticker or Poly US slug, or click <strong>Depth</strong> on any event card.</span></div>
+<div id="bkOut" class="sub" style="margin-top:8px"><span class="mut">Enter a Kalshi ticker or Poly US slug, or click <strong>Depth</strong> on any event card.</span></div><div id="bkTopOut" style="margin-top:8px"></div>
 </div>
 <div class="panel">
 <div class="btw"><div><h3>Kalshi v2 ↔ Poly US Pairing</h3><div class="mut">Strictly Kalshi &amp; Polymarket US — no sportsbooks</div></div><span class="tag ok">2 Venues Only</span></div>
@@ -1406,6 +1406,20 @@ function runCryptoBacktest(){
       +'</div><div class="mut" style="font-size:11px">Source: CoinGecko hourly · Simulation only'+(m.open_position_at_end?' · Open trade at window end':'')+'</div>';
   }).catch(function(e){if(st)st.textContent='Crypto backtest failed ('+(e&&e.message||'error')+').';});
 }
+function checkKalshiTop5(){
+  var k=($('bkK')&&$('bkK').value||'').trim().toUpperCase(),out=$('bkTopOut');
+  if(!out)return;
+  if(!k){out.innerHTML='<div class="sub warn">Enter a Kalshi ticker above (e.g. KXBTCD-26DEC2117-T44999.99) first.</div>';return;}
+  out.innerHTML='<div class="mut mono" style="font-size:11px">Loading top-5 Kalshi orderbook for '+esc(k)+'…</div>';
+  getJ(getPx()+'/book/kalshi/'+encodeURIComponent(k)+'?depth=5',10000).then(function(d){
+    var pCls=d.pressure==='YES_HEAVY'?'bg':(d.pressure==='NO_HEAVY'?'ba':'bc');
+    var yRows=(d.yes_bids||[]).map(function(x){return '<tr><td class="mono pos">'+x.price_cents+'¢</td><td class="tr mono">'+fmtN(x.qty)+'</td><td class="tr mono">$'+Number(x.notional_usd||0).toFixed(0)+'</td></tr>';}).join('');
+    var nRows=(d.no_bids||[]).map(function(x){return '<tr><td class="mono warn">'+x.price_cents+'¢</td><td class="tr mono">'+fmtN(x.qty)+'</td><td class="tr mono">$'+Number(x.notional_usd||0).toFixed(0)+'</td></tr>';}).join('');
+    out.innerHTML='<div class="sub"><div class="btw" style="margin-bottom:6px"><strong>'+esc(d.ticker)+' · '+d.best_yes_bid_cents+'¢ / '+d.implied_yes_ask_cents+'¢ ('+d.spread_cents+'¢ sp)</strong><span class="b '+pCls+'">'+esc(d.pressure)+' ('+d.imbalance+')</span></div>'
+      +'<div class="grid g2"><div><div class="mut" style="font-size:10.5px;margin-bottom:3px">YES BIDS ($'+Number(d.yes_notional_usd||0).toFixed(0)+')</div><div class="tw"><table><thead><tr><th>Bid</th><th class="tr">Qty</th><th class="tr">$</th></tr></thead><tbody>'+(yRows||'<tr><td colspan="3" class="mut">Empty</td></tr>')+'</tbody></table></div></div>'
+      +'<div><div class="mut" style="font-size:10.5px;margin-bottom:3px">NO BIDS ($'+Number(d.no_notional_usd||0).toFixed(0)+')</div><div class="tw"><table><thead><tr><th>Bid</th><th class="tr">Qty</th><th class="tr">$</th></tr></thead><tbody>'+(nRows||'<tr><td colspan="3" class="mut">Empty</td></tr>')+'</tbody></table></div></div></div></div>';
+  }).catch(function(e){out.innerHTML='<div class="sub warn">Top-5 book unavailable ('+esc(e&&e.message||'error')+').</div>';});
+}
 function boot(){
 function sr(fn){try{fn();}catch(e){var b=$('errBox'),t=$('errTxt');if(b&&t){t.textContent=e.message||e;b.style.display='block';}}}
 $('pxInp').value=getPx();
@@ -1432,7 +1446,7 @@ toast('Opening Poly US + Kalshi legs (Bet First shown above)');
 $('pxTest').onclick=function(){setPx($('pxInp').value);refLive();toast('Testing proxy…');};
 $('pxReset').onclick=function(){setPx('');$('pxInp').value=DEF_PX;refLive();toast('Reset to default proxy');};
 $('csvBtn').onclick=function(){var csv='Date,Venue,Pick,EntryAsk,Spread,Fee,Close,CLV%,Stake,PnL,Status\n'+getLg().map(function(r){return [r.d,r.v,'"'+String(r.p).replace(/"/g,'""')+'"',r.ea,r.sp,r.fe,r.cl,clvPct(r.ea,r.cl),r.st,r.pl,r.s].join(',');}).join('\n');var a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);a.download='flatline_ledger.csv';a.click();};
-if($('injBtn'))$('injBtn').onclick=checkInjuries;if($('injClr'))$('injClr').onclick=function(){$('injBox').style.display='none';};if($('bkBtn'))$('bkBtn').onclick=checkBook;['fvA','fvB','fvM'].forEach(function(i){var el=$(i);if(el)el.oninput=function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');};});var _al=getAlRules();if($('alRoi'))$('alRoi').value=_al.min_net_roi_pct;if($('alDep'))$('alDep').value=_al.min_depth_usd;if($('alDip'))$('alDip').value=_al.min_dip_cents;if($('alSaveBtn'))$('alSaveBtn').onclick=saveAlRules;if($('alTestBtn'))$('alTestBtn').onclick=testAlerts;if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
+if($('injBtn'))$('injBtn').onclick=checkInjuries;if($('injClr'))$('injClr').onclick=function(){$('injBox').style.display='none';};if($('bkBtn'))$('bkBtn').onclick=checkBook;if($('bkTopBtn'))$('bkTopBtn').onclick=checkKalshiTop5;['fvA','fvB','fvM'].forEach(function(i){var el=$(i);if(el)el.oninput=function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');};});var _al=getAlRules();if($('alRoi'))$('alRoi').value=_al.min_net_roi_pct;if($('alDep'))$('alDep').value=_al.min_depth_usd;if($('alDip'))$('alDip').value=_al.min_dip_cents;if($('alSaveBtn'))$('alSaveBtn').onclick=saveAlRules;if($('alTestBtn'))$('alTestBtn').onclick=testAlerts;if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
 sr(rSp);sr(rGdSp);sr(cArb);sr(rCats);sr(cHedge);sr(rCr);sr(cCrProj);sr(rCrSp);sr(rSt);sr(cSt);sr(rLg);
 setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
 }
