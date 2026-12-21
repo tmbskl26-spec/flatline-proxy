@@ -10,6 +10,7 @@ COPY hit_rate_gate_v8_6.py .
 COPY backtester_v8_7.py .
 COPY orderbook_v8_8.py .
 COPY rules_diff_v8_10.py .
+COPY ops_v9_0.py .
 COPY index.html .
 EXPOSE 8000
 CMD ["uvicorn", "proxy_server:app", "--host", "0.0.0.0", "--port", "8000"]

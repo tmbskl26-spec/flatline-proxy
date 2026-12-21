@@ -99,9 +99,11 @@ from hit_rate_gate_v8_6 import router as v8_6_router
 from backtester_v8_7 import router as v8_7_router
 from orderbook_v8_8 import router as v8_8_router
 from rules_diff_v8_10 import router as v8_10_router
+from ops_v9_0 import router as v9_0_router
 app.include_router(upgrades_router)
 app.include_router(v8_5_router)
 app.include_router(v8_6_router)
 app.include_router(v8_7_router)
 app.include_router(v8_8_router)
 app.include_router(v8_10_router)
+app.include_router(v9_0_router)

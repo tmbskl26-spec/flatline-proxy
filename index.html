@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v8.10 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v9.0 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -369,6 +369,20 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="btw"><div><h3>Smart Alert Rules</h3><div class="mut">Saved alert thresholds tested live via <span class="mono">POST /alerts/check</span></div></div><div class="row"><button class="btn bsm" id="alSaveBtn" type="button">Save Rules</button><button class="btn bp bsm" id="alTestBtn" type="button">Test Alerts</button><span class="b" id="alBadge">Ready</span></div></div>
 <div class="grid g3" style="margin-top:8px"><div><label class="mut">Min Net ROI (%)</label><input class="inp" id="alRoi" type="number" step="0.1" value="1.5"></div><div><label class="mut">Min Depth ($)</label><input class="inp" id="alDep" type="number" step="10" value="100"></div><div><label class="mut">Min Dip (¢)</label><input class="inp" id="alDip" type="number" step="0.5" value="5"></div></div>
 <div class="mut mono" id="alOut" style="margin-top:8px">Click Test Alerts to check live thresholds against your Azure proxy.</div>
+</div>
+<div class="panel">
+<div class="btw">
+<div><h3>v9.0 Ops, Security Status &amp; Backup ESPN Grader</h3><div class="mut">Live <span class="mono">/ops/status</span> · <span class="mono">/ops/watch</span> · <span class="mono">/ops/grader/score</span> — zero secret exposure</div></div>
+<div class="row" style="gap:4px"><button class="btn bsm" id="opStatBtn" type="button">Check Posture</button><button class="btn bp bsm" id="opWatchBtn" type="button">Refresh Card</button><button class="btn bsm" id="opGrdBtn" type="button">Fetch Scores</button></div>
+</div>
+<div class="grid g4" id="opStatOut" style="margin-top:8px"></div>
+<div class="row" style="margin-top:8px">
+<input class="inp mono" id="opTickers" style="flex:1;min-width:220px;font-size:11px" value="KXNBAGAME-26DEC21CHIMIA-MIA,KXNHLGAME-26DEC21CARVGK-CAR,KXNBAGAME-26DEC21PHICHA-PHI,KXBTCD-26DEC2117-T44999.99,KXNBAREBPROT-26DEC21INDLAL-LALWKESSLER14-8,KXNBAASTPROT-26DEC21PHICHA-PHIVEDGECOMBE77-6">
+<select class="inp" id="opSport" style="width:90px"><option value="nba">NBA</option><option value="nhl">NHL</option><option value="nfl">NFL</option><option value="cbb">CBB</option><option value="cfb">CFB</option></select>
+<input class="inp" id="opDate" style="width:128px" value="2026-12-21" placeholder="YYYY-MM-DD">
+</div>
+<div id="opWatchOut" style="margin-top:8px"></div>
+<div id="opGrdOut" style="margin-top:8px"></div>
 </div>
 <div class="panel">
 <div class="btw">
@@ -1544,6 +1558,39 @@ function checkRulesDiff(){
     out.innerHTML='<div class="sub"><div class="btw"><strong>Settlement Rule Diff</strong><span class="b '+vc+'">'+esc(d.verdict)+' ('+(d.flag_count||0)+' flags)</span></div>'+(fl||'<div class="mut" style="font-size:11px;margin-top:4px">No overtime, tie, source, or expiry conflicts detected.</div>')+'<div class="grid g2" style="margin-top:6px;font-size:10.5px"><div class="mut"><strong>Kalshi:</strong> '+esc(kr.slice(0,220))+'</div><div class="mut"><strong>Poly US:</strong> '+esc(pr.slice(0,220))+'</div></div></div>';
   }).catch(function(e){out.innerHTML='<div class="sub warn">Rule diff unavailable ('+esc(e&&e.message||'error')+').</div>';});
 }
+function runOpsStatus(){
+  var el=$('opStatOut');if(!el)return;
+  getJ(getPx()+'/ops/status',10000).then(function(d){
+    el.innerHTML=
+      '<div class="sub"><div class="mut">VERSION / MODE</div><strong class="mono acc">'+esc(d.version||'—')+' · '+esc(d.execution_mode||'paper')+'</strong></div>'
+      +'<div class="sub"><div class="mut">CORS LOCKDOWN</div><strong class="mono '+(d.cors_restricted?'pos':'warn')+'">'+(d.cors_restricted?'RESTRICTED ('+d.allowed_origins_count+')':'WILDCARD *')+'</strong></div>'
+      +'<div class="sub"><div class="mut">PM US 70% REBATE</div><strong class="mono '+(d.pm_us_rebate_active?'bg':'warn')+'">'+(d.pm_us_rebate_active?d.pm_us_rebate_days_left+'d left':'ENDED')+'</strong></div>'
+      +'<div class="sub"><div class="mut">API KEYS SET</div><strong class="mono">Sharp '+(d.sharp_api_configured?'✓':'✗')+' · Odds '+(d.odds_api_configured?'✓':'✗')+'</strong></div>';
+  }).catch(function(e){el.innerHTML='<div class="sub warn" style="grid-column:1/-1">Ops status unavailable ('+esc(e&&e.message||'error')+').</div>';});
+}
+function runOpsWatch(){
+  var tks=($('opTickers')&&$('opTickers').value||'').trim(),el=$('opWatchOut');if(!el)return;
+  if(!tks){el.innerHTML='<div class="sub warn">Enter comma-separated Kalshi tickers above.</div>';return;}
+  el.innerHTML='<div class="mut mono" style="font-size:11px">Loading live quotes…</div>';
+  getJ(getPx()+'/ops/watch?tickers='+encodeURIComponent(tks),15000).then(function(d){
+    var rows=(d.positions||[]).map(function(p){
+      if(!p.ok)return '<tr><td class="mono">'+esc(p.ticker)+'</td><td colspan="4" class="warn">'+esc(p.error||'error')+'</td></tr>';
+      return '<tr><td><strong>'+esc(p.title||p.ticker)+'</strong><div class="mut mono" style="font-size:10px">'+esc(p.ticker)+'</div></td><td class="tr mono">'+(p.yes_bid_cents!=null?p.yes_bid_cents+'¢':'—')+' / '+(p.yes_ask_cents!=null?p.yes_ask_cents+'¢':'—')+'</td><td class="tr mono">'+(p.spread_cents!=null?p.spread_cents+'¢':'—')+'</td><td class="tr mono">'+(p.volume!=null?fmtN(p.volume):'—')+'</td><td><span class="b '+(p.result?'bg':'bc')+'">'+esc(p.result||p.status||'open')+'</span></td></tr>';
+    }).join('');
+    el.innerHTML='<div class="tw"><table><thead><tr><th>Position</th><th class="tr">Bid / Ask</th><th class="tr">Spd</th><th class="tr">Vol</th><th>Status</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+  }).catch(function(e){el.innerHTML='<div class="sub warn">Watch unavailable ('+esc(e&&e.message||'error')+').</div>';});
+}
+function runOpsGrader(){
+  var sp=($('opSport')&&$('opSport').value)||'nba',dt=($('opDate')&&$('opDate').value||'').trim(),el=$('opGrdOut');if(!el)return;
+  el.innerHTML='<div class="mut mono" style="font-size:11px">Fetching ESPN '+sp.toUpperCase()+' scores…</div>';
+  getJ(getPx()+'/ops/grader/score?sport='+encodeURIComponent(sp)+(dt?'&date='+encodeURIComponent(dt):''),12000).then(function(d){
+    var gs=d.games||[];
+    if(!gs.length){el.innerHTML='<div class="sub mut">No '+sp.toUpperCase()+' games found for '+esc(d.date||dt)+'.</div>';return;}
+    el.innerHTML='<div class="tw"><table><thead><tr><th>Matchup</th><th class="tr">Score</th><th>Winner</th><th class="tr">Status</th></tr></thead><tbody>'+gs.map(function(g){
+      return '<tr><td><strong>'+esc(g.matchup)+'</strong></td><td class="tr mono">'+(g.away_score!=null?g.away_score:'—')+' - '+(g.home_score!=null?g.home_score:'—')+'</td><td>'+(g.winner?'<span class="b bg">'+esc(g.winner)+'</span>':'<span class="mut">—</span>')+'</td><td class="tr mono mut">'+esc(g.status||'')+'</td></tr>';
+    }).join('')+'</tbody></table></div>';
+  }).catch(function(e){el.innerHTML='<div class="sub warn">Backup grader unavailable ('+esc(e&&e.message||'error')+').</div>';});
+}
 function boot(){
 function sr(fn){try{fn();}catch(e){var b=$('errBox'),t=$('errTxt');if(b&&t){t.textContent=e.message||e;b.style.display='block';}}}
 $('pxInp').value=getPx();
@@ -1570,9 +1617,9 @@ toast('Opening Poly US + Kalshi legs (Bet First shown above)');
 $('pxTest').onclick=function(){setPx($('pxInp').value);refLive();toast('Testing proxy…');};
 $('pxReset').onclick=function(){setPx('');$('pxInp').value=DEF_PX;refLive();toast('Reset to default proxy');};
 $('csvBtn').onclick=function(){var csv='Date,Venue,Pick,EntryAsk,Spread,Fee,Close,CLV%,Stake,PnL,Status\n'+getLg().map(function(r){return [r.d,r.v,'"'+String(r.p).replace(/"/g,'""')+'"',r.ea,r.sp,r.fe,r.cl,clvPct(r.ea,r.cl),r.st,r.pl,r.s].join(',');}).join('\n');var a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);a.download='flatline_ledger.csv';a.click();};
-if($('injBtn'))$('injBtn').onclick=checkInjuries;if($('injClr'))$('injClr').onclick=function(){$('injBox').style.display='none';};if($('bkBtn'))$('bkBtn').onclick=checkBook;if($('bkTopBtn'))$('bkTopBtn').onclick=checkKalshiTop5;if($('rdBtn'))$('rdBtn').onclick=checkRulesDiff;['fvA','fvB','fvM'].forEach(function(i){var el=$(i);if(el)el.oninput=function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');};});var _al=getAlRules();if($('alRoi'))$('alRoi').value=_al.min_net_roi_pct;if($('alDep'))$('alDep').value=_al.min_depth_usd;if($('alDip'))$('alDip').value=_al.min_dip_cents;if($('alSaveBtn'))$('alSaveBtn').onclick=saveAlRules;if($('alTestBtn'))$('alTestBtn').onclick=testAlerts;if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
+if($('injBtn'))$('injBtn').onclick=checkInjuries;if($('injClr'))$('injClr').onclick=function(){$('injBox').style.display='none';};if($('bkBtn'))$('bkBtn').onclick=checkBook;if($('bkTopBtn'))$('bkTopBtn').onclick=checkKalshiTop5;if($('rdBtn'))$('rdBtn').onclick=checkRulesDiff;if($('opStatBtn'))$('opStatBtn').onclick=runOpsStatus;if($('opWatchBtn'))$('opWatchBtn').onclick=runOpsWatch;if($('opGrdBtn'))$('opGrdBtn').onclick=runOpsGrader;['fvA','fvB','fvM'].forEach(function(i){var el=$(i);if(el)el.oninput=function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');};});var _al=getAlRules();if($('alRoi'))$('alRoi').value=_al.min_net_roi_pct;if($('alDep'))$('alDep').value=_al.min_depth_usd;if($('alDip'))$('alDip').value=_al.min_dip_cents;if($('alSaveBtn'))$('alSaveBtn').onclick=saveAlRules;if($('alTestBtn'))$('alTestBtn').onclick=testAlerts;if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
 ['skVen','skMid','skQty','skFair','skInv','skHrs','skGam','skSpd'].forEach(function(i){var el=$(i);if(el){el.oninput=calcSkew;el.onchange=calcSkew;}});if($('calAddBtn'))$('calAddBtn').onclick=addCalRow;if($('calCsvBtn'))$('calCsvBtn').onclick=expCalCsv;if($('calClrBtn'))$('calClrBtn').onclick=clrCalRows;
-sr(rSp);sr(rGdSp);sr(cArb);sr(rCats);sr(cHedge);sr(calcSkew);sr(rCal);sr(rCr);sr(cCrProj);sr(rCrSp);sr(rSt);sr(cSt);sr(rLg);
+sr(rSp);sr(rGdSp);sr(cArb);sr(rCats);sr(cHedge);sr(calcSkew);sr(rCal);sr(rCr);sr(cCrProj);sr(rCrSp);sr(rSt);sr(cSt);sr(rLg);setTimeout(function(){try{runOpsStatus();}catch(e){}},2000);
 setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
 }
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
