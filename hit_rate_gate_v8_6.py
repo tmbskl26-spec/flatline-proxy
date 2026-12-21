@@ -263,9 +263,12 @@ async def gate_nhl_goalies(
             except Exception:
                 gl = []
             l5 = gl[:5]
-            saves = [int(x.get("saves") or 0) for x in l5]
             shots_against = [int(x.get("shotsAgainst") or 0) for x in l5]
             ga = [int(x.get("goalsAgainst") or 0) for x in l5]
+            saves = [
+                int(x.get("saves")) if x.get("saves") is not None else max(0, sa - g_a)
+                for x, sa, g_a in zip(l5, shots_against, ga)
+            ]
             sv_pcts = [float(x.get("savePctg") or 0.0) for x in l5 if x.get("savePctg") is not None]
             wins = sum(1 for x in l5 if str(x.get("decision") or "").upper() == "W")
             tot_sa = sum(shots_against)
