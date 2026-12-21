@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v8.5 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v8.6 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -136,6 +136,20 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="grid g4" id="gdStats" style="margin-bottom:8px"></div>
 <div class="svg" id="spSpSvg" style="height:110px;margin-bottom:8px"></div>
 <div class="tw"><table><thead><tr><th>Game / Venue</th><th class="tr">Dip (¢)</th><th class="tr">Sale (¢)</th><th class="tr">Peak (¢)</th><th class="tr">Return %</th><th>Status</th><th class="tr">Time</th></tr></thead><tbody id="gdTbl"></tbody></table></div>
+</div>
+<div class="panel">
+<div class="btw">
+<div><h3>v8.6 L5/L10 Hit-Rate &amp; NHL Goalie Gate</h3><div class="mut">Zero-key live player logs &amp; goalie recency (<span class="mono">GET /gate/nba/player</span> · <span class="mono">/gate/nhl/player</span> · <span class="mono">/gate/nhl/goalies</span>)</div></div>
+<div class="row"><button class="btn bp bsm" id="gtRunBtn" type="button">Check Player Gate</button><button class="btn bsm" id="gtGolBtn" type="button">Check NHL Goalies</button></div>
+</div>
+<div class="grid g4" style="margin-top:8px">
+<select class="inp" id="gtSport"><option value="nba">NBA</option><option value="nhl">NHL</option></select>
+<input class="inp" id="gtName" value="Jayson Tatum" placeholder="Player name or NHL team (e.g. CAR)">
+<select class="inp" id="gtStat"><option value="pts">PTS</option><option value="pra">PRA</option><option value="reb">REB</option><option value="ast">AST</option><option value="3pt">3PT</option><option value="pr">PR</option><option value="pa">PA</option><option value="ra">RA</option><option value="points">NHL Points</option><option value="shots">NHL Shots</option><option value="goals">NHL Goals</option><option value="assists">NHL Assists</option></select>
+<div class="row" style="gap:4px"><input class="inp" id="gtLine" type="number" step="0.5" value="24.5" style="flex:1"><select class="inp" id="gtSide" style="flex:1"><option value="over">Over</option><option value="under">Under</option></select></div>
+</div>
+<div class="mut mono" id="gtStatus" style="margin-top:6px">Enter an NBA/NHL player or NHL team abbrev (e.g. CAR, EDM, VGK) and run the gate.</div>
+<div id="gtOut" style="margin-top:8px"></div>
 </div>
 <div class="panel">
 <div class="btw">
@@ -1290,6 +1304,47 @@ function loadCryptoRadar(){
     }).join(''):'<tr><td colspan="6" class="mut" style="text-align:center;padding:12px">No contracts within ±'+dist+'% of spot.</td></tr>';
   }).catch(function(e){if(st)st.textContent='Crypto radar unavailable ('+(e&&e.message||'offline')+').';});
 }
+function runHitRateGate(){
+  var sp=($('gtSport')&&$('gtSport').value)||'nba';
+  var nm=($('gtName')&&$('gtName').value||'').trim();
+  var st=$('gtStatus'),out=$('gtOut');
+  if(!nm){if(st)st.textContent='Enter a player name first.';return;}
+  var stat=($('gtStat')&&$('gtStat').value)||(sp==='nhl'?'points':'pts');
+  var line=+($('gtLine')&&$('gtLine').value)||0.5;
+  var side=($('gtSide')&&$('gtSide').value)||'over';
+  if(st)st.textContent='Checking live '+sp.toUpperCase()+' '+nm+' ('+side+' '+line+' '+stat+')…';
+  var url=getPx()+'/gate/'+sp+'/player?name='+encodeURIComponent(nm)+'&stat='+encodeURIComponent(stat)+'&line='+encodeURIComponent(line)+'&side='+encodeURIComponent(side);
+  getJ(url,15000).then(function(d){
+    var vCls=d.verdict==='PASS_STRONG'?'bg':(d.verdict==='LEAN'?'bc':(d.verdict==='PASS_FADE'?'ba':'p5'));
+    var mt=d.minutes_trend?' · Min L3 '+d.minutes_trend.l3_avg_min+' (Szn '+d.minutes_trend.season_avg_min+')'+(d.minutes_trend.flag!=='OK'?' ⚠ '+d.minutes_trend.flag:''):'';
+    if(st)st.innerHTML='<strong>'+esc((d.player&&d.player.name)||nm)+'</strong> ('+esc(d.stat)+') · <span class="b '+vCls+'">'+esc(d.verdict)+'</span>'+esc(mt);
+    if(!out)return;
+    var rgs=(d.recent_games||[]).slice(0,8).map(function(g){
+      return '<tr><td class="mono mut">'+esc(g.date||'—')+'</td><td>'+esc((g.home_road||g.at_vs||'')+' '+(g.opponent||''))+'</td><td class="tr mono"><strong>'+g.value+'</strong></td><td class="tr mono">'+(g.toi||g.minutes||'—')+'</td><td><span class="b '+(g.hit?'bg':'p5')+'">'+(g.hit?'HIT':'MISS')+'</span></td></tr>';
+    }).join('');
+    out.innerHTML='<div class="grid g3" style="margin-bottom:8px">'
+      +'<div class="sub"><div class="mut">L5 HIT RATE</div><strong class="mono acc">'+d.l5.hit_rate_pct+'% ('+d.l5.hits+'/'+d.l5.games+') · avg '+d.l5.avg+'</strong></div>'
+      +'<div class="sub"><div class="mut">L10 HIT RATE</div><strong class="mono pos">'+d.l10.hit_rate_pct+'% ('+d.l10.hits+'/'+d.l10.games+') · avg '+d.l10.avg+'</strong></div>'
+      +'<div class="sub"><div class="mut">SEASON / STREAK</div><strong class="mono">'+d.season.hit_rate_pct+'% ('+d.season.hits+'/'+d.season.games+') · '+d.current_hit_streak+' streak</strong></div>'
+      +'</div><div class="mut" style="font-size:11px;margin-bottom:6px">'+esc(d.gate_note||'')+'</div>'
+      +'<div class="tw"><table><thead><tr><th>Date</th><th>Opp</th><th class="tr">Stat</th><th class="tr">Min/TOI</th><th>Result</th></tr></thead><tbody>'+rgs+'</tbody></table></div>';
+  }).catch(function(e){if(st)st.textContent='Gate check failed ('+(e&&e.message||'error')+').';});
+}
+function runGoalieGate(){
+  var raw=($('gtName')&&$('gtName').value||'CAR').trim().toUpperCase();
+  var tm=(raw.length<=4?raw:'CAR');
+  var st=$('gtStatus'),out=$('gtOut');
+  if(st)st.textContent='Checking NHL goalies for '+tm+'…';
+  getJ(getPx()+'/gate/nhl/goalies?team='+encodeURIComponent(tm),15000).then(function(d){
+    if(st)st.innerHTML='<strong>'+esc(d.team)+'</strong> Goalies · Likely starter (recency): <span class="b bc">'+esc(d.likely_starter_by_recency||'Unknown')+'</span>';
+    if(!out)return;
+    var rows=(d.goalies||[]).map(function(g){
+      return '<tr><td><strong>'+esc(g.name)+'</strong></td><td class="mono mut">'+esc(g.last_start_date||'—')+(g.last_opponent?' vs '+esc(g.last_opponent):'')+'</td><td class="tr mono">'+g.l5_avg_saves+'</td><td class="tr mono acc">'+(g.l5_sv_pct?g.l5_sv_pct.toFixed(3):'—')+'</td><td class="tr mono">'+g.l5_avg_ga+'</td><td class="tr mono">'+g.games_logged+'</td></tr>';
+    }).join('');
+    out.innerHTML='<div class="mut" style="font-size:11px;margin-bottom:6px">'+esc(d.confirm_note||'')+'</div>'
+      +'<div class="tw"><table><thead><tr><th>Goalie</th><th>Last Start</th><th class="tr">L5 Avg SV</th><th class="tr">L5 SV%</th><th class="tr">L5 GA</th><th class="tr">GP</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+  }).catch(function(e){if(st)st.textContent='Goalie check failed ('+(e&&e.message||'error')+').';});
+}
 function boot(){
 function sr(fn){try{fn();}catch(e){var b=$('errBox'),t=$('errTxt');if(b&&t){t.textContent=e.message||e;b.style.display='block';}}}
 $('pxInp').value=getPx();
@@ -1318,7 +1373,7 @@ $('pxReset').onclick=function(){setPx('');$('pxInp').value=DEF_PX;refLive();toas
 $('csvBtn').onclick=function(){var csv='Date,Venue,Pick,EntryAsk,Spread,Fee,Close,CLV%,Stake,PnL,Status\n'+getLg().map(function(r){return [r.d,r.v,'"'+String(r.p).replace(/"/g,'""')+'"',r.ea,r.sp,r.fe,r.cl,clvPct(r.ea,r.cl),r.st,r.pl,r.s].join(',');}).join('\n');var a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);a.download='flatline_ledger.csv';a.click();};
 if($('injBtn'))$('injBtn').onclick=checkInjuries;if($('injClr'))$('injClr').onclick=function(){$('injBox').style.display='none';};if($('bkBtn'))$('bkBtn').onclick=checkBook;['fvA','fvB','fvM'].forEach(function(i){var el=$(i);if(el)el.oninput=function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');};});var _al=getAlRules();if($('alRoi'))$('alRoi').value=_al.min_net_roi_pct;if($('alDep'))$('alDep').value=_al.min_depth_usd;if($('alDip'))$('alDip').value=_al.min_dip_cents;if($('alSaveBtn'))$('alSaveBtn').onclick=saveAlRules;if($('alTestBtn'))$('alTestBtn').onclick=testAlerts;if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
 sr(rSp);sr(rGdSp);sr(cArb);sr(rCats);sr(cHedge);sr(rCr);sr(cCrProj);sr(rCrSp);sr(rSt);sr(cSt);sr(rLg);
-setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
+setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
 }
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
 })();

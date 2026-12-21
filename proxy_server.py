@@ -94,5 +94,7 @@ async def home():
 
 from proxy_upgrades import router as upgrades_router
 from edge_scanners_v8_5 import router as v8_5_router
+from hit_rate_gate_v8_6 import router as v8_6_router
 app.include_router(upgrades_router)
 app.include_router(v8_5_router)
+app.include_router(v8_6_router)
