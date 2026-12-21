@@ -6,7 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 import httpx
 
 app = FastAPI(title="FlatLine Proxy")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "OPTIONS"], allow_headers=["*"])
+_env_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=_env_origins or ["*"], allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["*"])
 _cache = {}
 ESPN = {
     "nba": "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
@@ -96,7 +97,9 @@ from proxy_upgrades import router as upgrades_router
 from edge_scanners_v8_5 import router as v8_5_router
 from hit_rate_gate_v8_6 import router as v8_6_router
 from backtester_v8_7 import router as v8_7_router
+from orderbook_v8_8 import router as v8_8_router
 app.include_router(upgrades_router)
 app.include_router(v8_5_router)
 app.include_router(v8_6_router)
 app.include_router(v8_7_router)
+app.include_router(v8_8_router)
