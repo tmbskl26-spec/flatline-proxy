@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v9.1 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v9.2 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -186,9 +186,9 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 </div>
 <div class="grid g2">
 <div class="panel">
-<div class="btw"><div><h3>Order-Book Depth Check</h3><div class="mut">Live <span class="mono">GET /book/check</span> · <span class="mono">/book/kalshi</span> · <span class="mono">/rules/diff</span></div></div><div class="row" style="gap:4px"><button class="btn bp bsm" id="bkBtn" type="button">Depth Check</button><button class="btn bsm" id="bkTopBtn" type="button">Top-5 Book</button><button class="btn bsm" id="rdBtn" type="button">Rule Diff</button></div></div>
+<div class="btw"><div><h3>Order-Book Depth &amp; Preflight</h3><div class="mut">Live <span class="mono">/book/check</span> · <span class="mono">/book/compare</span> · <span class="mono">/rules/diff</span> · <span class="mono">/ops/preflight</span></div></div><div class="row" style="gap:4px"><button class="btn bp bsm" id="bkBtn" type="button">Depth</button><button class="btn bsm" id="bkTopBtn" type="button">Top-5</button><button class="btn bsm" id="bkCmpBtn" type="button">Dual Walk</button><button class="btn bsm" id="rdBtn" type="button">Rule Diff</button><button class="btn btg bsm" id="opPfBtn" type="button">Preflight</button></div></div>
 <div class="grid g3" style="margin-top:8px"><div><label class="mut">Kalshi Ticker</label><input class="inp mono" id="bkK" placeholder="e.g. KXBTC15M" style="font-size:11px"></div><div><label class="mut">Poly US Slug</label><input class="inp mono" id="bkP" placeholder="event/market slug" style="font-size:11px"></div><div><label class="mut">Stake ($)</label><input class="inp" id="bkS" type="number" value="100" min="1"></div></div>
-<div id="bkOut" class="sub" style="margin-top:8px"><span class="mut">Enter a Kalshi ticker or Poly US slug, or click <strong>Depth</strong> on any event card.</span></div><div id="bkTopOut" style="margin-top:8px"></div><div id="rdOut" style="margin-top:8px"></div>
+<div id="bkOut" class="sub" style="margin-top:8px"><span class="mut">Enter a Kalshi ticker or Poly US slug, or click <strong>Depth</strong> on any event card.</span></div><div id="bkTopOut" style="margin-top:8px"></div><div id="bkCmpOut" style="margin-top:8px"></div><div id="rdOut" style="margin-top:8px"></div><div id="opPfOut" style="margin-top:8px"></div>
 </div>
 <div class="panel">
 <div class="btw"><div><h3>Kalshi v2 ↔ Poly US Pairing</h3><div class="mut">Strictly Kalshi &amp; Polymarket US — no sportsbooks</div></div><span class="tag ok">2 Venues Only</span></div>
@@ -372,8 +372,8 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 </div>
 <div class="panel">
 <div class="btw">
-<div><h3>v9.0 Ops, Security Status &amp; Backup ESPN Grader</h3><div class="mut">Live <span class="mono">/ops/status</span> · <span class="mono">/ops/watch</span> · <span class="mono">/ops/grader/score</span> — zero secret exposure</div></div>
-<div class="row" style="gap:4px"><button class="btn bsm" id="opStatBtn" type="button">Check Posture</button><button class="btn bp bsm" id="opWatchBtn" type="button">Refresh Card</button><label class="mut" style="font-size:11px;display:flex;align-items:center;gap:3px;cursor:pointer"><input type="checkbox" id="opAutoChk"> 30s Auto</label><button class="btn bsm" id="opRiskBtn" type="button">Risk Guard</button><button class="btn bsm" id="opGrdBtn" type="button">Fetch Scores</button></div>
+<div><h3>v9.2 Ops, Security, Risk Guard &amp; 1-Click Card Grader</h3><div class="mut">Live <span class="mono">/ops/status</span> · <span class="mono">/ops/watch</span> · <span class="mono">/ops/grade-card</span> · <span class="mono">/ops/risk-check</span> · <span class="mono">/ops/grader/score</span></div></div>
+<div class="row" style="gap:4px"><button class="btn bsm" id="opStatBtn" type="button">Check Posture</button><button class="btn bp bsm" id="opWatchBtn" type="button">Refresh Card</button><label class="mut" style="font-size:11px;display:flex;align-items:center;gap:3px;cursor:pointer"><input type="checkbox" id="opAutoChk"> 30s Auto</label><button class="btn bsm" id="opRiskBtn" type="button">Risk Guard</button><button class="btn btg bsm" id="opGradeBtn" type="button">Grade Card</button><button class="btn bsm" id="opGrdBtn" type="button">Fetch Scores</button></div>
 </div>
 <div class="grid g4" id="opStatOut" style="margin-top:8px"></div>
 <div class="row" style="margin-top:8px">
@@ -381,13 +381,13 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <select class="inp" id="opSport" style="width:90px"><option value="nba">NBA</option><option value="nhl">NHL</option><option value="nfl">NFL</option><option value="cbb">CBB</option><option value="cfb">CFB</option></select>
 <input class="inp" id="opDate" style="width:128px" value="2026-12-21" placeholder="YYYY-MM-DD">
 </div>
-<div id="opRiskOut" style="margin-top:8px"></div><div id="opWatchOut" style="margin-top:8px"></div>
+<div class="row" style="margin-top:6px"><input class="inp mono" id="opPosInp" style="flex:1;min-width:220px;font-size:10.5px" value="KXNBAGAME-26DEC21CHIMIA-MIA:yes:73:12,KXNHLGAME-26DEC21CARVGK-CAR:yes:61:10,KXNBAGAME-26DEC21PHICHA-PHI:yes:54:10,KXBTCD-26DEC2117-T44999.99:yes:63:8,KXNBAREBPROT-26DEC21INDLAL-LALWKESSLER14-8:yes:80:10,KXNBAASTPROT-26DEC21PHICHA-PHIVEDGECOMBE77-6:yes:21:5" title="TICKER:SIDE:ENTRY_C:STAKE_USD"></div><div id="opRiskOut" style="margin-top:8px"></div><div id="opGradeOut" style="margin-top:8px"></div><div id="opWatchOut" style="margin-top:8px"></div>
 <div id="opGrdOut" style="margin-top:8px"></div>
 </div>
 <div class="panel">
 <div class="btw">
 <div><h3>v8.9 CLV &amp; Brier Calibration Tracker</h3><div class="mut">Track rolling Closing Line Value, Brier score &amp; Favorite–Longshot buckets (local-only, requires 100+ settled paper bets before live capital)</div></div>
-<div class="row"><button class="btn bp bsm" id="calAddBtn" type="button">Add Settled Bet</button><button class="btn bsm" id="calCsvBtn" type="button">Export CSV</button><button class="btn bsm" id="calClrBtn" type="button">Reset</button></div>
+<div class="row"><button class="btn bp bsm" id="calAddBtn" type="button">Add Settled Bet</button><button class="btn bsm" id="calCsvBtn" type="button">Export CSV</button><button class="btn bsm" id="calJsonBtn" type="button">Export JSON</button><button class="btn bsm" id="calImpBtn" type="button">Import JSON</button><input type="file" id="calImpFile" accept=".json" style="display:none"><button class="btn bsm" id="calClrBtn" type="button">Reset</button></div>
 </div>
 <div class="grid g4" style="margin:8px 0">
 <input class="inp" id="calMkt" placeholder="Market / Pick (e.g. Kessler 8+ REB)">
@@ -1610,6 +1610,62 @@ function runRiskGuard(){
     el.innerHTML='<div class="sub"><div class="btw"><strong>Risk Guard ($'+Number(d.bankroll_usd||1000).toFixed(0)+' Bankroll)</strong><span class="b '+(d.ok?'bg':'ba')+'">'+esc(d.status)+' · $'+Number(d.total_staked_usd||0).toFixed(2)+' ('+d.total_pct_of_bankroll+'%)</span></div><div class="mut mono" style="font-size:11px;margin-top:3px">Single Cap: $'+Number(d.single_cap_usd||50).toFixed(2)+' (5%) · Daily Cap: $'+Number(d.daily_cap_usd||200).toFixed(2)+' (20%)</div>'+(wHtml||'<div class="pos" style="font-size:11px;margin-top:3px">✓ All positions within bankroll &amp; correlation guardrails.</div>')+'</div>';
   }).catch(function(e){el.innerHTML='<div class="sub warn">Risk guard unavailable ('+esc(e&&e.message||'error')+').</div>';});
 }
+
+function checkDualBook(){
+  var k=($('bkK')&&$('bkK').value||'').trim().toUpperCase(),p=($('bkP')&&$('bkP').value||'').trim(),out=$('bkCmpOut');
+  if(!out)return;
+  if(!k||!p){out.innerHTML='<div class="sub warn">Enter both Kalshi ticker and Poly US slug above for dual-venue slippage walk.</div>';return;}
+  var c=Math.max(1,Math.round(+$('bkS').value||100));
+  out.innerHTML='<div class="mut mono" style="font-size:11px">Walking Kalshi &amp; Polymarket US books for '+c+' contracts…</div>';
+  getJ(getPx()+'/book/compare?kalshi_ticker='+encodeURIComponent(k)+'&polymarket_slug='+encodeURIComponent(p)+'&contracts='+c,12000).then(function(d){
+    var kl=d.kalshi||{},pl=d.polymarket_us||{};
+    var rc=d.leg_risk==='LOW'?'bg':(d.leg_risk==='MEDIUM'?'bc':'ba');
+    out.innerHTML='<div class="sub"><div class="btw"><strong>Dual-Venue Walk ('+d.contracts+' ctr)</strong><span class="b '+rc+'">Leg Risk: '+esc(d.leg_risk)+' · First: '+esc(d.bet_first)+'</span></div>'
+      +'<div class="grid g2" style="margin-top:6px;font-size:11px">'
+      +'<div><strong>Kalshi:</strong> '+(kl.ok?'VWAP '+kl.vwap_cents+'¢ (slip '+kl.slippage_cents+'¢, fill '+kl.fillable_qty+')':esc(kl.error||'err'))+'</div>'
+      +'<div><strong>Poly US:</strong> '+(pl.ok?'VWAP '+pl.vwap_cents+'¢ (slip '+pl.slippage_cents+'¢, fill '+pl.fillable_qty+')':esc(pl.error||'err'))+'</div>'
+      +'</div></div>';
+  }).catch(function(e){out.innerHTML='<div class="sub warn">Dual walk unavailable ('+esc(e&&e.message||'error')+').</div>';});
+}
+function runPreflight(){
+  var k=($('bkK')&&$('bkK').value||'').trim().toUpperCase(),p=($('bkP')&&$('bkP').value||'').trim(),out=$('opPfOut');
+  if(!out)return;
+  if(!k||!p){out.innerHTML='<div class="sub warn">Enter both Kalshi ticker and Poly US slug above to run Preflight.</div>';return;}
+  var c=Math.max(1,Math.round(+$('bkS').value||100));
+  out.innerHTML='<div class="mut mono" style="font-size:11px">Running unified v9.2 preflight gate…</div>';
+  postJ(getPx()+'/ops/preflight',{kalshi_ticker:k,polymarket_slug:p,contracts:c,bankroll_usd:1000},15000).then(function(d){
+    var vc=d.verdict==='GO_TAKER'?'bg':(d.verdict==='MAKER_ONLY'?'bc':'ba');
+    var rs=(d.reasons||[]).map(function(x){return '<div class="mut" style="font-size:10.5px">• '+esc(x)+'</div>';}).join('');
+    out.innerHTML='<div class="sub"><div class="btw"><strong>Preflight Gate ('+d.contracts+' ctr · $'+Number(d.cost_usd||0).toFixed(2)+')</strong><span class="b '+vc+'">'+esc(d.verdict)+'</span></div>'
+      +'<div class="mut mono" style="font-size:11px;margin-top:4px">Rules: '+esc(d.rule_verdict)+' · Rebate: '+(d.rebate_active?'ON (70%)':'OFF')+' · Taker Net: $'+Number(d.taker_net_usd||0).toFixed(2)+' · Maker Net: $'+Number(d.maker_net_usd||0).toFixed(2)+'</div>'+rs+'</div>';
+  }).catch(function(e){out.innerHTML='<div class="sub warn">Preflight unavailable ('+esc(e&&e.message||'error')+').</div>';});
+}
+function runGradeCard(){
+  var pos=($('opPosInp')&&$('opPosInp').value||'').trim(),el=$('opGradeOut');
+  if(!el)return;
+  if(!pos){el.innerHTML='<div class="sub warn">Enter TICKER:SIDE:ENTRY_C:STAKE_USD pairs above.</div>';return;}
+  el.innerHTML='<div class="mut mono" style="font-size:11px">Grading card from live Kalshi results…</div>';
+  getJ(getPx()+'/ops/grade-card?positions='+encodeURIComponent(pos),15000).then(function(d){
+    var rows=(d.positions||[]).map(function(p){
+      if(!p.ok)return '<tr><td class="mono">'+esc(p.ticker)+'</td><td colspan="5" class="warn">'+esc(p.error||'err')+'</td></tr>';
+      var al=(p.alerts||[]).map(function(a){return '<span class="b '+(a==='FINALIZED'?'bg':'ba')+'" style="font-size:9px;padding:1px 5px">'+esc(a)+'</span>';}).join(' ');
+      var plTxt=p.settled_pnl_usd!=null?((p.settled_pnl_usd>=0?'+':'')+'$'+Number(p.settled_pnl_usd).toFixed(2)):(p.drift_c!=null?((p.drift_c>=0?'+':'')+p.drift_c+'¢ drift'):'—');
+      return '<tr><td><strong>'+esc(p.title||p.ticker)+'</strong><div class="mut mono" style="font-size:10px">'+esc(p.ticker)+' ('+esc(p.side.toUpperCase())+')</div></td><td class="tr mono">'+p.entry_c+'¢ / $'+Number(p.stake_usd).toFixed(0)+'</td><td class="tr mono">'+(p.mark_bid_c!=null?p.mark_bid_c+'¢':'—')+'</td><td class="tr mono '+(p.settled_pnl_usd>0?'pos':(p.settled_pnl_usd<0?'neg':''))+'">'+plTxt+'</td><td><span class="b '+(p.outcome==='WIN'?'bg':(p.outcome==='LOSS'?'ba':'bc'))+'">'+esc(p.outcome)+'</span></td><td>'+al+'</td></tr>';
+    }).join('');
+    el.innerHTML='<div class="sub"><div class="btw" style="margin-bottom:5px"><strong>Card Grader · '+d.wins+'W-'+d.losses+'L ('+d.open+' open)</strong><span class="mono '+(d.settled_pnl_usd>=0?'pos':'neg')+'">Settled P/L: '+(d.settled_pnl_usd>=0?'+':'')+'$'+Number(d.settled_pnl_usd||0).toFixed(2)+' · '+d.alert_count+' alerts</span></div><div class="tw"><table><thead><tr><th>Position</th><th class="tr">Entry / $</th><th class="tr">Mark Bid</th><th class="tr">P/L or Drift</th><th>Outcome</th><th>Alerts</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
+  }).catch(function(e){el.innerHTML='<div class="sub warn">Card grader unavailable ('+esc(e&&e.message||'error')+').</div>';});
+}
+function expCalJson(){
+  var a=document.createElement('a');
+  a.href='data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(getCalRows(),null,2));
+  a.download='flatline_calibration.json';a.click();
+}
+function impCalJson(ev){
+  var f=ev.target&&ev.target.files&&ev.target.files[0];if(!f)return;
+  var rd=new FileReader();
+  rd.onload=function(){try{var d=JSON.parse(String(rd.result||'[]'));if(Array.isArray(d)){saveCalRows(d);rCal();toast('Imported '+d.length+' calibration rows');}}catch(e){toast('Invalid JSON file');}};
+  rd.readAsText(f);
+}
 function boot(){
 function sr(fn){try{fn();}catch(e){var b=$('errBox'),t=$('errTxt');if(b&&t){t.textContent=e.message||e;b.style.display='block';}}}
 $('pxInp').value=getPx();
@@ -1636,8 +1692,8 @@ toast('Opening Poly US + Kalshi legs (Bet First shown above)');
 $('pxTest').onclick=function(){setPx($('pxInp').value);refLive();toast('Testing proxy…');};
 $('pxReset').onclick=function(){setPx('');$('pxInp').value=DEF_PX;refLive();toast('Reset to default proxy');};
 $('csvBtn').onclick=function(){var csv='Date,Venue,Pick,EntryAsk,Spread,Fee,Close,CLV%,Stake,PnL,Status\n'+getLg().map(function(r){return [r.d,r.v,'"'+String(r.p).replace(/"/g,'""')+'"',r.ea,r.sp,r.fe,r.cl,clvPct(r.ea,r.cl),r.st,r.pl,r.s].join(',');}).join('\n');var a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);a.download='flatline_ledger.csv';a.click();};
-if($('injBtn'))$('injBtn').onclick=checkInjuries;if($('injClr'))$('injClr').onclick=function(){$('injBox').style.display='none';};if($('bkBtn'))$('bkBtn').onclick=checkBook;if($('bkTopBtn'))$('bkTopBtn').onclick=checkKalshiTop5;if($('rdBtn'))$('rdBtn').onclick=checkRulesDiff;if($('opStatBtn'))$('opStatBtn').onclick=runOpsStatus;if($('opWatchBtn'))$('opWatchBtn').onclick=runOpsWatch;if($('opGrdBtn'))$('opGrdBtn').onclick=runOpsGrader;if($('opRiskBtn'))$('opRiskBtn').onclick=runRiskGuard;if($('opAutoChk'))$('opAutoChk').onchange=toggleOpsAuto;['fvA','fvB','fvM'].forEach(function(i){var el=$(i);if(el)el.oninput=function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');};});var _al=getAlRules();if($('alRoi'))$('alRoi').value=_al.min_net_roi_pct;if($('alDep'))$('alDep').value=_al.min_depth_usd;if($('alDip'))$('alDip').value=_al.min_dip_cents;if($('alSaveBtn'))$('alSaveBtn').onclick=saveAlRules;if($('alTestBtn'))$('alTestBtn').onclick=testAlerts;if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
-['skVen','skMid','skQty','skFair','skInv','skHrs','skGam','skSpd'].forEach(function(i){var el=$(i);if(el){el.oninput=calcSkew;el.onchange=calcSkew;}});if($('calAddBtn'))$('calAddBtn').onclick=addCalRow;if($('calCsvBtn'))$('calCsvBtn').onclick=expCalCsv;if($('calClrBtn'))$('calClrBtn').onclick=clrCalRows;
+if($('injBtn'))$('injBtn').onclick=checkInjuries;if($('injClr'))$('injClr').onclick=function(){$('injBox').style.display='none';};if($('bkBtn'))$('bkBtn').onclick=checkBook;if($('bkTopBtn'))$('bkTopBtn').onclick=checkKalshiTop5;if($('bkCmpBtn'))$('bkCmpBtn').onclick=checkDualBook;if($('opPfBtn'))$('opPfBtn').onclick=runPreflight;if($('rdBtn'))$('rdBtn').onclick=checkRulesDiff;if($('opStatBtn'))$('opStatBtn').onclick=runOpsStatus;if($('opWatchBtn'))$('opWatchBtn').onclick=runOpsWatch;if($('opGrdBtn'))$('opGrdBtn').onclick=runOpsGrader;if($('opRiskBtn'))$('opRiskBtn').onclick=runRiskGuard;if($('opGradeBtn'))$('opGradeBtn').onclick=runGradeCard;if($('opAutoChk'))$('opAutoChk').onchange=toggleOpsAuto;['fvA','fvB','fvM'].forEach(function(i){var el=$(i);if(el)el.oninput=function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');};});var _al=getAlRules();if($('alRoi'))$('alRoi').value=_al.min_net_roi_pct;if($('alDep'))$('alDep').value=_al.min_depth_usd;if($('alDip'))$('alDip').value=_al.min_dip_cents;if($('alSaveBtn'))$('alSaveBtn').onclick=saveAlRules;if($('alTestBtn'))$('alTestBtn').onclick=testAlerts;if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
+['skVen','skMid','skQty','skFair','skInv','skHrs','skGam','skSpd'].forEach(function(i){var el=$(i);if(el){el.oninput=calcSkew;el.onchange=calcSkew;}});if($('calAddBtn'))$('calAddBtn').onclick=addCalRow;if($('calCsvBtn'))$('calCsvBtn').onclick=expCalCsv;if($('calJsonBtn'))$('calJsonBtn').onclick=expCalJson;if($('calImpBtn'))$('calImpBtn').onclick=function(){if($('calImpFile'))$('calImpFile').click();};if($('calImpFile'))$('calImpFile').onchange=impCalJson;if($('calClrBtn'))$('calClrBtn').onclick=clrCalRows;
 sr(rSp);sr(rGdSp);sr(cArb);sr(rCats);sr(cHedge);sr(calcSkew);sr(rCal);sr(rCr);sr(cCrProj);sr(rCrSp);sr(rSt);sr(cSt);sr(rLg);setTimeout(function(){try{runOpsStatus();}catch(e){}},2000);
 setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
 }

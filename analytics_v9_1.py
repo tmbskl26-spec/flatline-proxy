@@ -99,16 +99,18 @@ async def ops_risk_check(
     }
 
 
+from preflight_v9_2 import rebate_is_active
+
 @router.post("/ops/arb-audit")
 async def ops_arb_audit(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     """
     Batch-audit candidate cross-venue pairs with:
       1) Settlement-rule diff (OT, tie/push, postponement, reference source, expiry window)
-      2) Exact 2026 taker vs maker fee math (Kalshi ceil 7% + Poly US 0.0695 w/ optional 70% rebate)
-    Body: {"pairs": [{"kalshi_ticker": "...", "polymarket_slug": "...", "kalshi_price_c": 50, "poly_price_c": 47, "contracts": 100}], "rebate_active": true}
+      2) Exact 2026 taker vs maker fee math (Kalshi ceil 7% + Poly US 0.0695 w/ auto-date 70% rebate)
+    Body: {"pairs": [{"kalshi_ticker": "...", "polymarket_slug": "...", "kalshi_price_c": 50, "poly_price_c": 47, "contracts": 100}]}
     """
     pairs = (payload or {}).get("pairs") or []
-    rebate_active = bool((payload or {}).get("rebate_active", True))
+    rebate_active = rebate_is_active((payload or {}).get("rebate_active"))
     if not isinstance(pairs, list) or not pairs:
         return {"count": 0, "audited": [], "timestamp": int(time.time())}
 
