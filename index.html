@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v8.3 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v8.5 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -139,6 +139,16 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 </div>
 <div class="panel">
 <div class="btw">
+<div><h3>v8.5 Bundle Arb, Wide-Maker &amp; Flow Scanner</h3><div class="mut">Single-venue Kalshi v2 scanner across NBA, NHL, NFL, CBB, CFB &amp; Crypto (<span class="mono">GET /scanner/bundles-and-makers</span>) + free daily slates (<span class="mono">GET /sports/slate/{sport}</span>)</div></div>
+<div class="row"><select class="inp" id="bmGroup" style="width:auto;padding:4px 8px;font-size:12px"><option value="all">All Groups</option><option value="nba">NBA</option><option value="nhl">NHL</option><option value="nfl">NFL</option><option value="cbb">CBB</option><option value="cfb">CFB</option><option value="crypto">Crypto</option></select><button class="btn bp bsm" id="bmScanBtn" type="button">Scan Bundles/Makers</button><button class="btn bsm" id="slLoadBtn" type="button">Load Slate</button></div>
+</div>
+<div class="mut mono" id="bmStatus" style="margin-top:6px">Click Scan Bundles/Makers to query live Kalshi v2 liquidity tiers &amp; daily slates.</div>
+<div id="bmSummary" class="grid g3" style="margin-top:8px"></div>
+<div id="bmOut" style="margin-top:8px"></div>
+<div id="slOut" style="margin-top:10px"></div>
+</div>
+<div class="panel">
+<div class="btw">
 <div><h3>Cross-Venue /arbs Auto-Matcher</h3><div class="mut">Server-side Kalshi v2 ↔ Polymarket US fee-adjusted arb &amp; low-hold scan (<span class="mono">GET /arbs</span>)</div></div>
 <button class="btn bp bsm" id="scanArbsBtn" type="button">Scan /arbs</button>
 </div>
@@ -204,6 +214,14 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 </div>
 <div class="alert" style="margin:10px 0"><strong>US / Texas Note:</strong> Offshore leveraged perps (Binance Futures HTTP 451) are restricted. Use <strong>unleveraged spot</strong> or <strong>CFTC-regulated event contracts</strong> for holding dips.</div>
 <div class="tw"><table><thead><tr><th>Asset</th><th class="tr">Spot</th><th class="tr">-5% Dip</th><th class="tr">-10% Dip</th><th class="tr">-20% Dip</th><th class="tr" id="dTh">-15% Custom</th></tr></thead><tbody id="crTbl"></tbody></table></div>
+</div>
+<div class="panel">
+<div class="btw">
+<div><h3>Live Crypto Strike Radar (v8.5)</h3><div class="mut">CoinGecko spot vs. Kalshi <span class="mono">KXBTC15M / KXBTCD / KXETHD</span> (<span class="mono">GET /crypto/radar</span> · <span class="mono">SINGLE_VENUE_EDGE</span>)</div></div>
+<div class="row"><input class="inp" id="crRadDist" type="number" value="6" min="1" max="25" style="width:62px;padding:4px 6px;font-size:12px" title="Max % distance from spot"><button class="btn bp bsm" id="crRadBtn" type="button">Refresh Radar</button></div>
+</div>
+<div class="mut mono" id="crRadStatus" style="margin-top:6px">Click Refresh Radar to load spot cushions &amp; volume tiers.</div>
+<div class="tw" style="margin-top:8px"><table><thead><tr><th>Ticker / Asset</th><th class="tr">Spot / Strike</th><th class="tr">Cushion</th><th class="tr">Bid / Ask</th><th class="tr">Vol</th><th>Tier / Guard</th></tr></thead><tbody id="crRadTbl"></tbody></table></div>
 </div>
 <div class="panel">
 <div class="btw">
@@ -459,6 +477,12 @@ function injFlagFor(txt){
   for(var i=0;i<ks.length;i++){if(ks[i]&&s.indexOf(ks[i])>=0)return INJ_MAP[ks[i]];}
   return '';
 }
+function volTierBadge(vt,note){
+  var v=String(vt||'').toUpperCase();
+  if(!v)return '';
+  var cls=v==='HIGH_LIQ'?'bg':(v==='MM_QUOTED'?'bc':(v==='WIDE_HIGH_VOL'?'ba':'p5'));
+  return ' <span class="b '+cls+'" style="font-size:9px;padding:1px 5px" title="'+esc(note||v)+'">'+esc(v)+'</span>';
+}
 function buildBoardRows(){
   var rows=[];
   ARB_BOARD.forEach(function(a,idx){
@@ -479,6 +503,7 @@ function buildBoardRows(){
       sub:(a.market_kind||'moneyline').replace(/_/g,' ')+(a.line!=null?' · Line '+a.line:'')+' · Bet First: '+String(a.bet_first||'kalshi').toUpperCase(),
       v:'PM US ↔ Kalshi',priceTxt:(Math.round(pAsk*100)+'¢ PM'),priceHtml:arbLegsHtml(a),
       width:(a.market_width_cents!=null?Number(a.market_width_cents):spd),edge:roi,liq:stk,kelly:roi>0?qKelly(roi,pAsk):0,
+      vol_tier:a.volume_tier||'',exec_note:a.execution_note||'',
       id:a.polymarket_slug||a.kalshi_ticker||'',kalshi_ticker:a.kalshi_ticker||'',poly_slug:a.polymarket_slug||'',
       ask:pAsk,bid:0,u:up,uk:uk,arbIdx:idx
     });
@@ -496,6 +521,7 @@ function buildBoardRows(){
       sub:pr.matchup||pr.title||pr.ticker||'',
       v:'Kalshi',priceTxt:(bid?Math.round(bid*100)+'¢':'—')+' / '+(ask?Math.round(ask*100)+'¢':'—'),
       width:wd,edge:pr.edge_pct!=null?+pr.edge_pct:null,liq:liq,kelly:pr.edge_pct>0?qKelly(pr.edge_pct,ask):0,
+      vol_tier:pr.volume_tier||'',exec_note:pr.execution_note||'',
       id:pr.ticker||'',kalshi_ticker:pr.ticker||'',poly_slug:'',ask:ask,bid:bid,
       u:kUrl(String(pr.ticker||'').split('-')[0],pr.event_ticker||pr.ticker||''),inj:pr.injury_flag||''
     });
@@ -622,7 +648,7 @@ if(spS==='Upcoming'&&r.st!=='Upcoming')return 0;
       +'</div>';
     return '<tr>'
       +'<td style="white-space:nowrap"><span class="b '+tm[1]+'">'+tm[0]+'</span></td>'
-      +'<td style="min-width:190px"><div><strong>'+esc(r.t)+'</strong> <span class="b" style="font-size:9.5px;padding:1px 5px">'+esc(r.sp)+'</span>'+(r.st==='Live'?' <span class="b bg" style="font-size:9.5px;padding:1px 5px">LIVE</span>':'')+'</div><div class="mut mono" style="font-size:10.5px">'+esc(r.sub)+'</div></td>'
+      +'<td style="min-width:190px"><div><strong>'+esc(r.t)+'</strong> <span class="b" style="font-size:9.5px;padding:1px 5px">'+esc(r.sp)+'</span>'+(r.st==='Live'?' <span class="b bg" style="font-size:9.5px;padding:1px 5px">LIVE</span>':'')+volTierBadge(r.vol_tier,r.exec_note)+'</div><div class="mut mono" style="font-size:10.5px">'+esc(r.sub)+'</div></td>'
       +'<td style="white-space:nowrap"><div class="mut" style="font-size:10px">'+esc(r.v)+'</div>'+(r.priceHtml||'<div class="mono" style="font-size:11.5px;color:#fff">'+esc(r.priceTxt)+'</div>')+'</td>'
       +'<td class="tr">'+wdTxt+'</td>'
       +'<td class="tr">'+edTxt+'</td>'
@@ -867,7 +893,7 @@ var mk=a.market_kind?String(a.market_kind).replace(/_/g,' '):'';
 var ln=(a.line!==null&&a.line!==undefined&&a.line!=='')?(' · Line '+a.line):'';
 var stk=a.max_fillable_stake_usd!=null?a.max_fillable_stake_usd:(a.total_stake||100);
 var roi=Number(a.net_roi_pct||0);
-return '<div class="ev"><div class="btw"><div style="flex:1;min-width:200px"><div class="row" style="gap:5px;margin-bottom:3px">'+(parseExpTs(a)>0&&parseExpTs(a)<=Date.now()?'<span class="b bg">LIVE</span>':(parseExpTs(a)>0?'<span class="b">Exp: '+esc(fmtTs(new Date(parseExpTs(a)).toISOString()))+'</span>':''))+'<span class="b '+(roi>0?'bg':'ba')+'">'+(roi>0?'PAIRED ARB':'HEDGE / LOW-HOLD')+'</span>'+(mk?'<span class="b">'+esc(mk)+esc(ln)+'</span>':'')+'<span class="b '+(roi>0?'bg':'ba')+'">Net ROI: '+roi.toFixed(2)+'%</span></div><strong>'+esc(ttl)+'</strong><div style="margin:3px 0">'+arbLegsHtml(a)+'</div><div class="mut mono" style="font-size:11px">Max Fill $'+Number(stk).toFixed(0)+' · Total Fee $'+Number(a.total_fees_usd||0).toFixed(2)+' · Bet First: <span class="acc">'+esc(a.bet_first||'kalshi')+'</span> · Risk: '+(a.fill_risk_score!=null?a.fill_risk_score+'/10':'—')+'</div></div><div class="row" style="gap:4px"><button type="button" class="btn btg bsm" data-alog="'+idx+'">Log Arb Snapshot</button><button type="button" class="btn bsm" data-abk="1" data-ak="'+esc(a.kalshi_ticker||'')+'" data-ap="'+esc(a.polymarket_slug||a.poly_slug||'')+'" data-as="'+Number(stk||100)+'">Depth</button><button type="button" class="btn bp bsm" data-obp="'+esc(up)+'" data-obk="'+esc(uk)+'">Open Both Legs ↗</button></div></div></div>';
+return '<div class="ev"><div class="btw"><div style="flex:1;min-width:200px"><div class="row" style="gap:5px;margin-bottom:3px">'+(parseExpTs(a)>0&&parseExpTs(a)<=Date.now()?'<span class="b bg">LIVE</span>':(parseExpTs(a)>0?'<span class="b">Exp: '+esc(fmtTs(new Date(parseExpTs(a)).toISOString()))+'</span>':''))+'<span class="b '+(roi>0?'bg':'ba')+'">'+(roi>0?'PAIRED ARB':'HEDGE / LOW-HOLD')+'</span>'+(mk?'<span class="b">'+esc(mk)+esc(ln)+'</span>':'')+'<span class="b '+(roi>0?'bg':'ba')+'">Net ROI: '+roi.toFixed(2)+'%</span>'+volTierBadge(a.volume_tier,a.execution_note)+'</div><strong>'+esc(ttl)+'</strong><div style="margin:3px 0">'+arbLegsHtml(a)+'</div><div class="mut mono" style="font-size:11px">Max Fill $'+Number(stk).toFixed(0)+' · Total Fee $'+Number(a.total_fees_usd||0).toFixed(2)+' · Bet First: <span class="acc">'+esc(a.bet_first||'kalshi')+'</span> · Risk: '+(a.fill_risk_score!=null?a.fill_risk_score+'/10':'—')+'</div></div><div class="row" style="gap:4px"><button type="button" class="btn btg bsm" data-alog="'+idx+'">Log Arb Snapshot</button><button type="button" class="btn bsm" data-abk="1" data-ak="'+esc(a.kalshi_ticker||'')+'" data-ap="'+esc(a.polymarket_slug||a.poly_slug||'')+'" data-as="'+Number(stk||100)+'">Depth</button><button type="button" class="btn bp bsm" data-obp="'+esc(up)+'" data-obk="'+esc(uk)+'">Open Both Legs ↗</button></div></div></div>';
 }).join('');
 list.querySelectorAll('[data-alog]').forEach(function(b){b.onclick=function(){
 var a=(window._arbItems||[])[+b.dataset.alog];if(!a)return;
@@ -1205,6 +1231,65 @@ function loadSharpOdds(){
     el.innerHTML='<span class="warn" style="font-size:11px">Sharp odds unavailable ('+esc(e&&e.message||'offline')+'). Manual calculator still works.</span>';
   });
 }
+function loadBundlesMakers(){
+  var grp=($('bmGroup')&&$('bmGroup').value)||'all';
+  var st=$('bmStatus'),sum=$('bmSummary'),out=$('bmOut');
+  if(st)st.textContent='Scanning Kalshi v2 '+grp.toUpperCase()+' markets…';
+  getJ(getPx()+'/scanner/bundles-and-makers?group='+encodeURIComponent(grp),18000).then(function(d){
+    if(st)st.textContent='Scanned '+fmtN(d.scanned_markets||0)+' Kalshi markets'+(d.cached?' (cached)':' · live');
+    if(sum)sum.innerHTML=
+      '<div class="sub"><div class="mut">BUNDLE ARBS</div><strong class="mono '+(d.bundle_arbs_count>0?'pos':'')+'">'+fmtN(d.bundle_arbs_count||0)+'</strong></div>'
+      +'<div class="sub"><div class="mut">WIDE MAKERS</div><strong class="mono warn">'+fmtN(d.wide_makers_count||0)+'</strong></div>'
+      +'<div class="sub"><div class="mut">HIGH-LIQ FLOW</div><strong class="mono acc">'+fmtN(d.high_liq_flow_count||0)+'</strong></div>';
+    if(!out)return;
+    var html='';
+    if(d.bundle_arbs&&d.bundle_arbs.length){
+      html+='<div class="mut" style="font-size:11px;margin-bottom:4px"><strong>Bundle Arbs (YES+NO &lt; 100¢)</strong></div><div class="tw"><table><thead><tr><th>Ticker</th><th class="tr">YES/NO Ask</th><th class="tr">Net Edge</th><th class="tr">Vol</th><th>Tier</th></tr></thead><tbody>'
+        +d.bundle_arbs.slice(0,8).map(function(x){return '<tr><td><strong>'+esc(x.title)+'</strong><div class="mut mono" style="font-size:10px">'+esc(x.ticker)+'</div></td><td class="tr mono">'+x.yes_ask_cents+'¢ / '+x.no_ask_cents+'¢</td><td class="tr mono '+(x.net_edge_cents>0?'pos':'neg')+'">'+(x.net_edge_cents>0?'+':'')+x.net_edge_cents+'¢</td><td class="tr mono">'+fmtN(x.volume)+'</td><td>'+volTierBadge(x.volume_tier,x.execution_note)+'</td></tr>';}).join('')+'</tbody></table></div>';
+    }
+    if(d.wide_makers&&d.wide_makers.length){
+      html+='<div class="mut" style="font-size:11px;margin:8px 0 4px"><strong>Top Wide-Spread Maker Candidates</strong></div><div class="tw"><table><thead><tr><th>Market</th><th class="tr">Bid / Ask (Spd)</th><th class="tr">Suggest Bid/Ask</th><th class="tr">Vol</th><th>Tier</th></tr></thead><tbody>'
+        +d.wide_makers.slice(0,10).map(function(x){return '<tr><td><strong>'+esc(x.title)+'</strong><div class="mut mono" style="font-size:10px">'+esc(x.group.toUpperCase())+' · '+esc(x.ticker)+'</div></td><td class="tr mono">'+x.yes_bid_cents+'¢ / '+x.yes_ask_cents+'¢ ('+x.spread_cents+'¢)</td><td class="tr mono acc">'+x.suggested_bid_cents+'¢ / '+x.suggested_ask_cents+'¢</td><td class="tr mono">'+fmtN(x.volume)+'</td><td>'+volTierBadge(x.volume_tier,x.execution_note)+'</td></tr>';}).join('')+'</tbody></table></div>';
+    }
+    if(d.high_liq_flow&&d.high_liq_flow.length){
+      html+='<div class="mut" style="font-size:11px;margin:8px 0 4px"><strong>Top High-Liquidity Flow (≤2¢, Vol ≥ 1k)</strong></div><div class="tw"><table><thead><tr><th>Market</th><th class="tr">Bid / Ask</th><th class="tr">Vol</th><th class="tr">OI</th><th>Tier</th></tr></thead><tbody>'
+        +d.high_liq_flow.slice(0,8).map(function(x){return '<tr><td><strong>'+esc(x.title)+'</strong><div class="mut mono" style="font-size:10px">'+esc(x.group.toUpperCase())+' · '+esc(x.ticker)+'</div></td><td class="tr mono">'+x.yes_bid_cents+'¢ / '+x.yes_ask_cents+'¢</td><td class="tr mono pos">'+fmtN(x.volume)+'</td><td class="tr mono">'+fmtN(x.open_interest)+'</td><td>'+volTierBadge(x.volume_tier,'')+'</td></tr>';}).join('')+'</tbody></table></div>';
+    }
+    out.innerHTML=html||'<div class="sub mut">No bundle arbs or wide-spread makers matched current thresholds.</div>';
+  }).catch(function(e){if(st)st.textContent='Scanner unavailable ('+(e&&e.message||'offline')+').';});
+}
+function loadDailySlate(){
+  var grp=($('bmGroup')&&$('bmGroup').value)||'nba';
+  var sp=(grp==='all'||grp==='crypto')?'nba':grp;
+  var el=$('slOut');if(!el)return;
+  el.innerHTML='<div class="mut mono" style="font-size:11px">Loading free '+sp.toUpperCase()+' slate…</div>';
+  getJ(getPx()+'/sports/slate/'+encodeURIComponent(sp),12000).then(function(d){
+    var gs=d.games||[];
+    if(!gs.length){el.innerHTML='<div class="sub mut">No '+sp.toUpperCase()+' games returned for '+esc(d.date||'today')+'.</div>';return;}
+    el.innerHTML='<div class="mut" style="font-size:11px;margin-bottom:4px"><strong>'+sp.toUpperCase()+' Slate · '+esc(d.date||'')+'</strong> ('+esc(d.source||'')+', '+gs.length+' games)</div><div class="tw"><table><thead><tr><th>Matchup</th><th>Records / Venue</th><th class="tr">Start / Status</th></tr></thead><tbody>'
+      +gs.map(function(g){return '<tr><td><strong>'+esc(g.matchup||'')+'</strong></td><td class="mut">'+esc((g.away_record&&g.home_record)?(g.away_record+' vs '+g.home_record):(g.venue||''))+'</td><td class="tr mono">'+esc(g.status||fmtTs(g.start_utc||''))+'</td></tr>';}).join('')+'</tbody></table></div>';
+  }).catch(function(e){el.innerHTML='<div class="sub mut">Slate unavailable ('+(e&&e.message||'offline')+').</div>';});
+}
+function loadCryptoRadar(){
+  var dist=Math.max(1,Math.min(25,+($('crRadDist')&&$('crRadDist').value)||6));
+  var st=$('crRadStatus'),tb=$('crRadTbl');
+  if(st)st.textContent='Loading live CoinGecko + Kalshi crypto radar…';
+  getJ(getPx()+'/crypto/radar?max_distance_pct='+encodeURIComponent(dist),15000).then(function(d){
+    var sp=d.spot_prices_usd||{};
+    if(st)st.textContent='Spot: BTC '+fp(sp.BTC||0)+' · ETH '+fp(sp.ETH||0)+' · SOL '+fp(sp.SOL||0)+' · '+(d.count||0)+' contracts'+(d.cached?' (cached)':' · live');
+    if(!tb)return;
+    var cs=d.contracts||[];
+    tb.innerHTML=cs.length?cs.slice(0,20).map(function(c){
+      var cu=c.cushion_usd!=null?((c.cushion_usd>=0?'+':'')+fp(c.cushion_usd)+' ('+(c.cushion_pct>=0?'+':'')+c.cushion_pct+'%)'):'—';
+      return '<tr><td><strong>'+esc(c.symbol)+'</strong> <span class="b bc" style="font-size:9.5px">'+esc(c.series)+'</span><div class="mut mono" style="font-size:10px">'+esc(c.ticker)+'</div></td>'
+        +'<td class="tr mono">'+fp(c.spot_usd||0)+'<div class="mut">'+(c.floor_strike!=null?fp(c.floor_strike):'—')+'</div></td>'
+        +'<td class="tr mono '+(c.cushion_usd!=null&&c.cushion_usd>=0?'pos':'neg')+'">'+cu+'</td>'
+        +'<td class="tr mono">'+c.yes_bid_cents+'¢ / '+c.yes_ask_cents+'¢</td>'
+        +'<td class="tr mono">'+fmtN(c.volume)+'</td>'
+        +'<td>'+volTierBadge(c.volume_tier,c.execution_note)+' <span class="b p5" style="font-size:8.5px">SINGLE</span></td></tr>';
+    }).join(''):'<tr><td colspan="6" class="mut" style="text-align:center;padding:12px">No contracts within ±'+dist+'% of spot.</td></tr>';
+  }).catch(function(e){if(st)st.textContent='Crypto radar unavailable ('+(e&&e.message||'offline')+').';});
+}
 function boot(){
 function sr(fn){try{fn();}catch(e){var b=$('errBox'),t=$('errTxt');if(b&&t){t.textContent=e.message||e;b.style.display='block';}}}
 $('pxInp').value=getPx();
@@ -1233,7 +1318,7 @@ $('pxReset').onclick=function(){setPx('');$('pxInp').value=DEF_PX;refLive();toas
 $('csvBtn').onclick=function(){var csv='Date,Venue,Pick,EntryAsk,Spread,Fee,Close,CLV%,Stake,PnL,Status\n'+getLg().map(function(r){return [r.d,r.v,'"'+String(r.p).replace(/"/g,'""')+'"',r.ea,r.sp,r.fe,r.cl,clvPct(r.ea,r.cl),r.st,r.pl,r.s].join(',');}).join('\n');var a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);a.download='flatline_ledger.csv';a.click();};
 if($('injBtn'))$('injBtn').onclick=checkInjuries;if($('injClr'))$('injClr').onclick=function(){$('injBox').style.display='none';};if($('bkBtn'))$('bkBtn').onclick=checkBook;['fvA','fvB','fvM'].forEach(function(i){var el=$(i);if(el)el.oninput=function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');};});var _al=getAlRules();if($('alRoi'))$('alRoi').value=_al.min_net_roi_pct;if($('alDep'))$('alDep').value=_al.min_depth_usd;if($('alDip'))$('alDip').value=_al.min_dip_cents;if($('alSaveBtn'))$('alSaveBtn').onclick=saveAlRules;if($('alTestBtn'))$('alTestBtn').onclick=testAlerts;if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
 sr(rSp);sr(rGdSp);sr(cArb);sr(rCats);sr(cHedge);sr(rCr);sr(cCrProj);sr(rCrSp);sr(rSt);sr(cSt);sr(rLg);
-setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);
+setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
 }
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
 })();
