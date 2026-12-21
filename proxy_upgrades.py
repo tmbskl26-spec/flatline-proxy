@@ -31,6 +31,7 @@ from typing import Any, Literal, Optional
 import httpx
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
+from arb_side_guard_v8_4 import classify_opportunity
 
 router = APIRouter(tags=["flatline-upgrades"])
 
@@ -1232,7 +1233,11 @@ async def scan_arbs(
                     for km in game["markets"]:
                         suffix = km["ticker"].rsplit("-", 1)[-1].lower()
                         sub = (km.get("yes_sub_title") or km.get("title") or "").lower()
-                        code_match = bool(pm_team1_code and suffix and (suffix.startswith(pm_team1_code[:3]) or pm_team1_code.startswith(suffix[:3])))
+                        code_match = bool(
+                            len(pm_team1_code) >= 3
+                            and len(suffix) >= 3
+                            and (suffix.startswith(pm_team1_code[:3]) or pm_team1_code.startswith(suffix[:3]))
+                        )
                         word_match = any(w in sub for w in pm_t1_words)
                         if code_match or word_match:
                             ka_team_a = km
@@ -1328,7 +1333,37 @@ async def scan_arbs(
                     liquidity_score=combined_liq,
                     fill_risk_score=combined_risk,
                 )
+                _k_yes = (ka.get("yes_sub_title") or ka.get("title") or "").replace(" wins", "").strip()
+                _k_parts = re.split(r"\s+(?:vs\.?|at|@)\s+", (ka.get("event_title") or "").strip(), maxsplit=1, flags=re.IGNORECASE)
+                _k_no = next((p.strip() for p in _k_parts if p.strip().lower() not in _k_yes.lower() and _k_yes.lower() not in p.strip().lower()), None) if len(_k_parts) == 2 else None
+                _pm_parts = re.split(r"\s+(?:vs\.?|at|@)\s+", (pm.get("event_title") or "").strip(), maxsplit=1, flags=re.IGNORECASE)
+                _pm_yes = _pm_parts[0].strip() if len(_pm_parts) == 2 else None
+                _pm_no = _pm_parts[1].strip() if len(_pm_parts) == 2 else None
+                guard = classify_opportunity(
+                    category=cat,
+                    market_kind=pm.get("market_kind") or "moneyline_2way",
+                    net_roi_pct=net_roi_pct,
+                    kalshi_yes_team=_k_yes,
+                    kalshi_no_team=_k_no,
+                    kalshi_side=ka_side,
+                    kalshi_bid=ka_stats.get("best_bid"),
+                    kalshi_ask=ka_stats.get("best_ask"),
+                    pm_yes_team=_pm_yes,
+                    pm_no_team=_pm_no,
+                    pm_side=pm_side,
+                    pm_bid=pm_stats.get("best_bid"),
+                    pm_ask=pm_stats.get("best_ask"),
+                    line_kalshi=pm.get("line"),
+                    line_pm=pm.get("line"),
+                    matched_contracts=matched_c,
+                )
+                if guard.classification == "ANOMALY_QUARANTINED":
+                    p_tier = "ANOMALY_QUARANTINED"
+                    p_score = 0
                 opportunities.append({
+                    "classification": guard.classification,
+                    "guaranteed_profit": guard.guaranteed_profit,
+                    "guard_reasons": guard.reasons,
                     "priority_score": p_score,
                     "priority_tier": p_tier,
                     "hold_pct": hold_pct,
