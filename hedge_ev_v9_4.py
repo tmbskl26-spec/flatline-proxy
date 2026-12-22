@@ -566,6 +566,48 @@ def _quarter_kelly(fair_p: float, eff_cost: float, bankroll: float = 1000.0, cap
     return round(min(cap_usd, bankroll * fk * 0.25), 2)
 
 
+def _team_matches(sub_label: str, full_name: str) -> bool:
+    """Match a Kalshi side label (e.g., 'Los Angeles C', 'Toronto') to a full team name without collisions."""
+    sub_n = _norm_team(sub_label)
+    full_n = _norm_team(full_name)
+    if not sub_n or not full_n:
+        return False
+    if sub_n == full_n:
+        return True
+
+    # Disambiguate multi-team cities where Kalshi appends a 1-letter nickname suffix (e.g. "Los Angeles C")
+    s_toks = sub_n.split()
+    f_toks = full_n.split()
+    if len(s_toks) >= 2 and len(s_toks[-1]) == 1:
+        city = " ".join(s_toks[:-1])
+        initial = s_toks[-1]
+        if full_n.startswith(city + " ") and f_toks[-1].startswith(initial):
+            return True
+        return False
+
+    # Reject ambiguous bare city names when a nickname isn't given
+    if sub_n in ("los angeles", "new york", "chicago", "miami", "dallas"):
+        return False
+
+    return sub_n in full_n or full_n in sub_n
+
+
+def _kalshi_event_date(ev_ticker: str, ev_obj: dict[str, Any]):
+    """Parse YYMMMDD game date from Kalshi event ticker (e.g. KXNBAGAME-26DEC23CLEWAS -> 2026-12-23)."""
+    m = re.search(r"-(\d{2})([A-Z]{3})(\d{2})", ev_ticker.upper())
+    if m:
+        yy, mon_s, dd = m.groups()
+        try:
+            return datetime.strptime(f"20{yy}{mon_s}{dd}", "%Y%b%d").date()
+        except ValueError:
+            pass
+    for field in ("strike_date", "expected_expiration_time", "close_time"):
+        ts = _parse_iso_ts(ev_obj.get(field))
+        if ts:
+            return datetime.fromtimestamp(ts, tz=timezone.utc).date()
+    return None
+
+
 @router.get("/scanner/ev")
 async def scan_plus_ev(
     sport: str = Query("basketball_nba", description="The Odds API sport key"),
@@ -576,7 +618,8 @@ async def scan_plus_ev(
     """
     Use live sharp consensus odds (ODDS_API_KEY env var; never echoed) as fair-value
     reference ONLY and scan live Kalshi v2 game markets for fee-adjusted +EV edges.
-    Execution venues remain strictly Kalshi v2 / Polymarket US.
+    Matches strictly on (both teams + game date within +/-1 day) to prevent cross-date
+    or multi-team city collisions.
     """
     api_key = os.getenv("ODDS_API_KEY", "").strip()
     if not api_key:
@@ -604,8 +647,8 @@ async def scan_plus_ev(
     sharp_events = r_odds.json() or []
     k_events = (r_k.json() or {}).get("events") or []
 
-    # Build sharp fair probs by normalized team name (prefer Pinnacle if present, else consensus average)
-    team_fair: dict[str, dict[str, Any]] = {}
+    # Build structured sharp matchup records keyed by (both teams, UTC game date)
+    ref_matchups: list[dict[str, Any]] = []
     for ev in sharp_events:
         bms = ev.get("bookmakers") or []
         pinn = next((b for b in bms if b.get("key") == "pinnacle"), None)
@@ -623,39 +666,67 @@ async def scan_plus_ev(
             tot = p0 + p1
             if tot <= 0:
                 continue
-            n0, n1 = _norm_team(outs[0]["name"]), _norm_team(outs[1]["name"])
-            acc.setdefault(n0, []).append(p0 / tot)
-            acc.setdefault(n1, []).append(p1 / tot)
-        for tn, plist in acc.items():
-            team_fair[tn] = {
-                "fair_prob": sum(plist) / len(plist),
-                "source": "pinnacle_ref" if pinn else f"consensus_{len(plist)}b",
-                "matchup": f"{ev.get('away_team', '')} @ {ev.get('home_team', '')}",
-            }
+            acc.setdefault(str(outs[0]["name"]), []).append(p0 / tot)
+            acc.setdefault(str(outs[1]["name"]), []).append(p1 / tot)
+        if len(acc) != 2:
+            continue
+        commence_ts = _parse_iso_ts(ev.get("commence_time"))
+        ref_date = datetime.fromtimestamp(commence_ts, tz=timezone.utc).date() if commence_ts else None
+        team_probs = {tn: sum(plist) / len(plist) for tn, plist in acc.items()}
+        book_cnt = max(len(v) for v in acc.values())
+        ref_matchups.append({
+            "date": ref_date,
+            "teams": team_probs,
+            "source": "pinnacle_ref" if pinn else f"consensus_{book_cnt}b",
+            "matchup": f"{ev.get('away_team', '')} @ {ev.get('home_team', '')}",
+        })
 
     edges: list[dict[str, Any]] = []
+    matched_events = 0
     for ev in k_events:
+        ev_ticker = str(ev.get("event_ticker") or "")
         ev_title = str(ev.get("title") or "")
-        for m in (ev.get("markets") or []):
-            if str(m.get("status") or "").lower() not in ("open", "active", ""):
+        k_date = _kalshi_event_date(ev_ticker, ev)
+        open_mkts = [
+            m for m in (ev.get("markets") or [])
+            if str(m.get("status") or "").lower() in ("open", "active", "")
+            and str(m.get("yes_sub_title") or "").strip()
+        ]
+        if len(open_mkts) != 2 or k_date is None:
+            continue
+
+        s0 = str(open_mkts[0].get("yes_sub_title") or "").strip()
+        s1 = str(open_mkts[1].get("yes_sub_title") or "").strip()
+
+        # Find unique reference matchup matching BOTH teams AND date within +/-1 day
+        matched_ref = None
+        matched_probs: dict[str, float] = {}
+        for ref in ref_matchups:
+            if ref["date"] is None or abs((k_date - ref["date"]).days) > 1:
                 continue
+            r_names = list(ref["teams"].keys())
+            if _team_matches(s0, r_names[0]) and _team_matches(s1, r_names[1]):
+                matched_ref = ref
+                matched_probs = {s0: ref["teams"][r_names[0]], s1: ref["teams"][r_names[1]]}
+                break
+            if _team_matches(s0, r_names[1]) and _team_matches(s1, r_names[0]):
+                matched_ref = ref
+                matched_probs = {s0: ref["teams"][r_names[1]], s1: ref["teams"][r_names[0]]}
+                break
+
+        if not matched_ref:
+            continue
+        matched_events += 1
+
+        for m in open_mkts:
             tk = str(m.get("ticker") or "")
             sub = str(m.get("yes_sub_title") or "").strip()
             ya = _to_cents(m.get("yes_ask_dollars") or m.get("yes_ask"))
             yb = _to_cents(m.get("yes_bid_dollars") or m.get("yes_bid"))
-            if not sub or ya is None or ya <= 1 or ya >= 99:
+            if ya is None or ya <= 1 or ya >= 99:
                 continue
 
-            sub_n = _norm_team(sub)
-            matched = None
-            for tn, info in team_fair.items():
-                if sub_n in tn or tn in sub_n or (len(sub_n) >= 4 and sub_n.split()[0] in tn):
-                    matched = info
-                    break
-            if not matched:
-                continue
-
-            fair_p = matched["fair_prob"]
+            fair_p = matched_probs[sub]
             ask_p = ya / 100.0
             bid_p = (yb / 100.0) if (yb is not None and 0 < yb < 100) else max(0.01, ask_p - 0.02)
             fee_taker_1 = _kalshi_taker_fee(1.0, ask_p)
@@ -677,7 +748,10 @@ async def scan_plus_ev(
                 "ev_maker_roi_pct": round(ev_maker_pct, 2),
                 "quarter_kelly_taker_usd": _quarter_kelly(fair_p, eff_taker, bankroll_usd, max_cap_usd),
                 "quarter_kelly_maker_usd": _quarter_kelly(fair_p, bid_p, bankroll_usd, max_cap_usd),
-                "ref_source": matched["source"],
+                "ref_source": matched_ref["source"],
+                "ref_matchup": matched_ref["matchup"],
+                "ref_date": str(matched_ref["date"]),
+                "kalshi_date": str(k_date),
                 "signal": "TAKER_PLUS_EV" if ev_taker_pct >= 1.5 else "MAKER_PLUS_EV",
             })
 
@@ -688,8 +762,9 @@ async def scan_plus_ev(
         "kalshi_series": k_series,
         "reference_events": len(sharp_events),
         "kalshi_events_scanned": len(k_events),
+        "matched_events": matched_events,
         "edges_found": len(edges),
         "edges": edges[:25],
-        "note": "Reference odds used strictly for fair-value devig; execution stays Kalshi v2 / Polymarket US only (paper mode).",
+        "note": "Strict opponent+date (+/-1d) matching. Reference odds used strictly for fair-value devig; execution stays Kalshi v2 / Polymarket US only (paper mode).",
         "timestamp": int(time.time()),
     }
