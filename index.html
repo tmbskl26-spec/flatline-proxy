@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v9.2 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v9.3 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -136,6 +136,21 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="grid g4" id="gdStats" style="margin-bottom:8px"></div>
 <div class="svg" id="spSpSvg" style="height:110px;margin-bottom:8px"></div>
 <div class="tw"><table><thead><tr><th>Game / Venue</th><th class="tr">Dip (¢)</th><th class="tr">Sale (¢)</th><th class="tr">Peak (¢)</th><th class="tr">Return %</th><th>Status</th><th class="tr">Time</th></tr></thead><tbody id="gdTbl"></tbody></table></div>
+</div>
+<div class="panel">
+<div class="btw">
+<div><h3>v9.3 Game-Dip Backtester &amp; Pre-Game Monte Carlo Simulator</h3><div class="mut">Replay live Kalshi v2 1-minute candlesticks (<span class="mono">GET /backtest/game-dip</span>) or simulate upcoming win-prob paths (<span class="mono">GET /simulate/game-dip</span>)</div></div>
+<div class="row"><button class="btn bp bsm" id="gdBtBtn" type="button">Backtest Settled Games</button><button class="btn btg bsm" id="gdSimBtn" type="button">Simulate Upcoming</button></div>
+</div>
+<div class="grid g4" style="margin-top:8px">
+<div class="row" style="gap:4px"><select class="inp" id="gdSer" style="flex:1" title="Kalshi series"><option value="KXNBAGAME">NBA</option><option value="KXNHLGAME">NHL</option><option value="KXNFLGAME">NFL</option><option value="KXNCAAMBGAME">CBB</option><option value="KXNCAAFGAME">CFB</option></select><input class="inp" id="gdGames" type="number" value="10" min="3" max="20" style="width:62px" title="Settled games"></div>
+<div class="row" style="gap:4px"><input class="inp" id="gdPre" type="number" value="58" min="10" max="90" style="flex:1" title="Pre-game ¢"><input class="inp" id="gdBtDip" type="number" value="10" min="2" max="40" style="flex:1" title="Dip ¢"></div>
+<div class="row" style="gap:4px"><input class="inp" id="gdTp" type="number" value="8" min="2" max="40" style="flex:1" title="Take-profit ¢"><input class="inp" id="gdSl" type="number" value="10" min="0" max="50" style="flex:1" title="Stop-loss ¢ (0=off)"></div>
+<div class="row" style="gap:4px"><input class="inp" id="gdStk" type="number" value="25" min="1" max="500" style="flex:1" title="Stake $"><select class="inp" id="gdFee" style="flex:1"><option value="maker">Maker 0%</option><option value="taker">Taker Fee</option></select></div>
+</div>
+<div class="mut mono" id="gdSimStatus" style="margin-top:6px">Params: Series · Games · Pre-game ¢ / Dip ¢ · TP ¢ / SL ¢ (0=hold) · Stake $ / Fee mode.</div>
+<div class="grid g4" id="gdSimStats" style="margin-top:8px"></div>
+<div id="gdSimOut" style="margin-top:8px"></div>
 </div>
 <div class="panel">
 <div class="btw">
@@ -1666,6 +1681,64 @@ function impCalJson(ev){
   rd.onload=function(){try{var d=JSON.parse(String(rd.result||'[]'));if(Array.isArray(d)){saveCalRows(d);rCal();toast('Imported '+d.length+' calibration rows');}}catch(e){toast('Invalid JSON file');}};
   rd.readAsText(f);
 }
+function runGameDipBacktest(){
+  var ser=($('gdSer')&&$('gdSer').value)||'KXNBAGAME';
+  var games=Math.max(3,Math.min(20,parseInt(($('gdGames')&&$('gdGames').value)||'10',10)||10));
+  var dip=Math.max(2,Math.min(40,+($('gdBtDip')&&$('gdBtDip').value)||10));
+  var tp=Math.max(2,Math.min(40,+($('gdTp')&&$('gdTp').value)||8));
+  var sl=Math.max(0,Math.min(50,+($('gdSl')&&$('gdSl').value)||0));
+  var stk=Math.max(1,Math.min(500,+($('gdStk')&&$('gdStk').value)||25));
+  var fee=($('gdFee')&&$('gdFee').value)||'maker';
+  var st=$('gdSimStatus'),ks=$('gdSimStats'),out=$('gdSimOut');
+  if(st)st.textContent='Replaying last '+games+' settled '+ser+' games (1-min Kalshi candlesticks)…';
+  if(ks)ks.innerHTML='';if(out)out.innerHTML='';
+  var qs='series='+encodeURIComponent(ser)+'&games='+games+'&dip_cents='+dip+'&tp_cents='+tp+'&sl_cents='+sl+'&stake_usd='+stk+'&fee_mode='+encodeURIComponent(fee);
+  getJ(getPx()+'/backtest/game-dip?'+qs,30000).then(function(d){
+    if(!d||!d.ok){if(st)st.textContent='Backtest failed: '+((d&&d.error)||'no data');return;}
+    var m=d.summary||{};
+    if(st)st.innerHTML='<strong>'+esc(d.series)+'</strong> · Replayed '+m.games_replayed+' games ('+m.filled_trades+' filled, '+m.fill_rate_pct+'%) · '+esc(d.fee_mode.toUpperCase())+' · Fees $'+Number(m.total_fees_usd||0).toFixed(2);
+    if(ks)ks.innerHTML=
+      '<div class="sub"><div class="mut">NET P/L</div><strong class="mono '+(m.net_pnl_usd>=0?'pos':'neg')+'">'+(m.net_pnl_usd>=0?'+':'')+'$'+Number(m.net_pnl_usd||0).toFixed(2)+'</strong></div>'
+      +'<div class="sub"><div class="mut">ROI %</div><strong class="mono '+(m.roi_pct>=0?'pos':'neg')+'">'+(m.roi_pct>=0?'+':'')+Number(m.roi_pct||0).toFixed(2)+'%</strong></div>'
+      +'<div class="sub"><div class="mut">WIN RATE</div><strong class="mono acc">'+m.win_rate_pct+'% ('+m.wins+'W-'+m.losses+'L)</strong></div>'
+      +'<div class="sub"><div class="mut">MAX DD / HOLD</div><strong class="mono">$'+Number(m.max_drawdown_usd||0).toFixed(2)+' · '+m.avg_hold_min+'m</strong></div>';
+    if(!out)return;
+    var rows=(d.trades||[]).map(function(t){
+      var rCls=t.exit_reason==='TAKE_PROFIT'||t.exit_reason==='SETTLED_WIN'?'bg':(t.exit_reason==='NO_DIP'?'p5':'ba');
+      return '<tr><td><strong>'+esc(t.title||t.ticker)+'</strong><div class="mut mono" style="font-size:10px">'+esc(t.ticker)+'</div></td>'
+        +'<td class="tr mono">'+t.open_c+'¢ / '+t.low_c+'¢</td>'
+        +'<td class="tr mono">'+(t.filled?t.entry_c+'¢ → '+t.exit_c+'¢':'—')+'</td>'
+        +'<td class="tr mono">'+(t.filled?t.hold_min+'m':'—')+'</td>'
+        +'<td class="tr mono '+(t.net_pnl_usd>0?'pos':(t.net_pnl_usd<0?'neg':'mut'))+'">'+(t.filled?((t.net_pnl_usd>=0?'+':'')+'$'+Number(t.net_pnl_usd||0).toFixed(2)):'—')+'</td>'
+        +'<td><span class="b '+rCls+'" style="font-size:9.5px">'+esc(t.exit_reason)+'</span></td></tr>';
+    }).join('');
+    out.innerHTML='<div class="tw"><table><thead><tr><th>Game / Ticker</th><th class="tr">Open / Low</th><th class="tr">Entry → Exit</th><th class="tr">Hold</th><th class="tr">Net P/L</th><th>Outcome</th></tr></thead><tbody>'+(rows||'<tr><td colspan="6" class="mut">No settled games matched open-price filter.</td></tr>')+'</tbody></table></div>';
+  }).catch(function(e){if(st)st.textContent='Game-dip backtest unavailable ('+(e&&e.message||'error')+').';});
+}
+function runGameDipSim(){
+  var pre=Math.max(10,Math.min(90,+($('gdPre')&&$('gdPre').value)||58));
+  var dip=Math.max(2,Math.min(40,+($('gdBtDip')&&$('gdBtDip').value)||10));
+  var tp=Math.max(2,Math.min(40,+($('gdTp')&&$('gdTp').value)||8));
+  var sl=Math.max(0,Math.min(50,+($('gdSl')&&$('gdSl').value)||0));
+  var stk=Math.max(1,Math.min(500,+($('gdStk')&&$('gdStk').value)||25));
+  var fee=($('gdFee')&&$('gdFee').value)||'maker';
+  var st=$('gdSimStatus'),ks=$('gdSimStats'),out=$('gdSimOut');
+  if(st)st.textContent='Running 1,000 Monte Carlo win-prob paths…';
+  if(ks)ks.innerHTML='';if(out)out.innerHTML='';
+  var qs='pregame_cents='+pre+'&dip_cents='+dip+'&tp_cents='+tp+'&sl_cents='+sl+'&stake_usd='+stk+'&fee_mode='+encodeURIComponent(fee)+'&paths=1000';
+  getJ(getPx()+'/simulate/game-dip?'+qs,15000).then(function(d){
+    if(!d||!d.ok){if(st)st.textContent='Simulation failed.';return;}
+    var m=d.summary||{},p=d.params||{};
+    var vCls=m.verdict==='POSITIVE_EV'?'bg':(m.verdict==='BREAKEVEN'?'bc':'ba');
+    if(st)st.innerHTML='<strong>Monte Carlo ('+d.paths+' paths)</strong> · Trigger '+p.trigger_cents+'¢ (TP '+p.tp_cents+'¢ / SL '+(p.sl_cents>0?p.sl_cents+'¢':'HOLD')+') · <span class="b '+vCls+'">'+esc(m.verdict)+'</span>';
+    if(ks)ks.innerHTML=
+      '<div class="sub"><div class="mut">FILL RATE</div><strong class="mono acc">'+m.fill_rate_pct+'% ('+m.fills+')</strong></div>'
+      +'<div class="sub"><div class="mut">EV / FILL ('+esc(d.fee_mode.toUpperCase())+')</div><strong class="mono '+(m.ev_roi_pct_selected>=0?'pos':'neg')+'">'+(m.ev_roi_pct_selected>=0?'+':'')+m.ev_roi_pct_selected+'%</strong></div>'
+      +'<div class="sub"><div class="mut">MAKER vs TAKER</div><strong class="mono">$'+Number(m.ev_per_fill_maker_usd||0).toFixed(2)+' / $'+Number(m.ev_per_fill_taker_usd||0).toFixed(2)+'</strong></div>'
+      +'<div class="sub"><div class="mut">BREAKEVEN TP%</div><strong class="mono">'+m.breakeven_tp_rate_pct+'%</strong></div>';
+    if(out)out.innerHTML='<div class="sub mut" style="font-size:11.5px">TP Hit: <strong>'+m.tp_hit_pct_of_fills+'%</strong> · SL Hit: <strong>'+m.sl_hit_pct_of_fills+'%</strong> · Settled Win: <strong>'+m.settled_win_pct_of_fills+'%</strong> · Settled Loss: <strong>'+m.settled_loss_pct_of_fills+'%</strong><br>'+esc(d.note||'')+'</div>';
+  }).catch(function(e){if(st)st.textContent='Simulation unavailable ('+(e&&e.message||'error')+').';});
+}
 function boot(){
 function sr(fn){try{fn();}catch(e){var b=$('errBox'),t=$('errTxt');if(b&&t){t.textContent=e.message||e;b.style.display='block';}}}
 $('pxInp').value=getPx();
@@ -1695,7 +1768,7 @@ $('csvBtn').onclick=function(){var csv='Date,Venue,Pick,EntryAsk,Spread,Fee,Clos
 if($('injBtn'))$('injBtn').onclick=checkInjuries;if($('injClr'))$('injClr').onclick=function(){$('injBox').style.display='none';};if($('bkBtn'))$('bkBtn').onclick=checkBook;if($('bkTopBtn'))$('bkTopBtn').onclick=checkKalshiTop5;if($('bkCmpBtn'))$('bkCmpBtn').onclick=checkDualBook;if($('opPfBtn'))$('opPfBtn').onclick=runPreflight;if($('rdBtn'))$('rdBtn').onclick=checkRulesDiff;if($('opStatBtn'))$('opStatBtn').onclick=runOpsStatus;if($('opWatchBtn'))$('opWatchBtn').onclick=runOpsWatch;if($('opGrdBtn'))$('opGrdBtn').onclick=runOpsGrader;if($('opRiskBtn'))$('opRiskBtn').onclick=runRiskGuard;if($('opGradeBtn'))$('opGradeBtn').onclick=runGradeCard;if($('opAutoChk'))$('opAutoChk').onchange=toggleOpsAuto;['fvA','fvB','fvM'].forEach(function(i){var el=$(i);if(el)el.oninput=function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');};});var _al=getAlRules();if($('alRoi'))$('alRoi').value=_al.min_net_roi_pct;if($('alDep'))$('alDep').value=_al.min_depth_usd;if($('alDip'))$('alDip').value=_al.min_dip_cents;if($('alSaveBtn'))$('alSaveBtn').onclick=saveAlRules;if($('alTestBtn'))$('alTestBtn').onclick=testAlerts;if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
 ['skVen','skMid','skQty','skFair','skInv','skHrs','skGam','skSpd'].forEach(function(i){var el=$(i);if(el){el.oninput=calcSkew;el.onchange=calcSkew;}});if($('calAddBtn'))$('calAddBtn').onclick=addCalRow;if($('calCsvBtn'))$('calCsvBtn').onclick=expCalCsv;if($('calJsonBtn'))$('calJsonBtn').onclick=expCalJson;if($('calImpBtn'))$('calImpBtn').onclick=function(){if($('calImpFile'))$('calImpFile').click();};if($('calImpFile'))$('calImpFile').onchange=impCalJson;if($('calClrBtn'))$('calClrBtn').onclick=clrCalRows;
 sr(rSp);sr(rGdSp);sr(cArb);sr(rCats);sr(cHedge);sr(calcSkew);sr(rCal);sr(rCr);sr(cCrProj);sr(rCrSp);sr(rSt);sr(cSt);sr(rLg);setTimeout(function(){try{runOpsStatus();}catch(e){}},2000);
-setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
+setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
 }
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
 })();

@@ -54,7 +54,7 @@ async def ops_status() -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     days_left = max(0.0, (PM_REBATE_END - now).total_seconds() / 86400.0)
     return {
-        "version": "v9.0",
+        "version": "v9.3",
         "execution_mode": os.getenv("EXECUTION_MODE", "paper"),
         "kalshi_use_demo": os.getenv("KALSHI_USE_DEMO", "true").lower() == "true",
         "cors_restricted": bool(allowed),
