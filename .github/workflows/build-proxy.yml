@@ -1,4 +1,4 @@
-name: Build and Deploy Proxy to Azure
+name: Build and Push Proxy to GHCR
 on:
   push:
     branches: [ main ]
@@ -16,31 +16,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - id: build
-        uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v6
         with:
           context: .
           push: true
           tags: ghcr.io/tmbskl26-spec/flatline-proxy:latest
-
-      - name: Check Azure deploy secret
-        id: check_az
-        env:
-          HAS_AZ: ${{ secrets.AZURE_CREDENTIALS != '' }}
-        run: echo "enabled=$HAS_AZ" >> "$GITHUB_OUTPUT"
-
-      - name: Azure Login
-        if: steps.check_az.outputs.enabled == 'true'
-        uses: azure/login@v2
-        with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
-
-      - name: Deploy new digest to Azure Container Apps
-        if: steps.check_az.outputs.enabled == 'true'
-        uses: azure/cli@v2
-        with:
-          inlineScript: |
-            az containerapp update \
-              -n flatline-proxy -g flatline-proxy-rg \
-              --image ghcr.io/tmbskl26-spec/flatline-proxy@${{ steps.build.outputs.digest }} \
-              --set-env-vars REFRESH_TRIGGER=$(date +%s)
