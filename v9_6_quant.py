@@ -100,7 +100,8 @@ async def hedge_live_calc_ticker(
     if r_m.status_code != 200:
         return {"ok": False, "error": f"Kalshi market HTTP {r_m.status_code}", "ticker": tk}
     mkt = (r_m.json() or {}).get("market") or {}
-    ob = (r_ob.json() or {}).get("orderbook") or {} if r_ob.status_code == 200 else {}
+    ob_raw = (r_ob.json() or {}) if r_ob.status_code == 200 else {}
+    ob = ob_raw.get("orderbook_fp") or ob_raw.get("orderbook") or {}
 
     yes_bid_c = _to_cents(mkt.get("yes_bid_dollars") or mkt.get("yes_bid"))
     yes_ask_c = _to_cents(mkt.get("yes_ask_dollars") or mkt.get("yes_ask"))
@@ -461,7 +462,8 @@ def _parse_strike(ticker: str) -> float | None:
 @router.get("/scanner/crypto-ev")
 async def scan_crypto_ev(
     symbol: str = Query("BTC", pattern="^(BTC|ETH|btc|eth)$"),
-    vol_annual: float = Query(0.55, ge=0.15, le=1.80, description="Annualized volatility assumption"),
+    vol_annual: float = Query(0.35, ge=0.10, le=1.80, description="Annualized volatility assumption"),
+    min_hours: float = Query(0.5, ge=0.05, le=72.0, description="Skip ultra-short expiries under this many hours"),
     min_ev_pct: float = Query(1.0, ge=-5.0, le=50.0),
     bankroll_usd: float = Query(1000.0, ge=50.0, le=100000.0),
     max_cap_usd: float = Query(50.0, ge=5.0, le=5000.0),
@@ -499,7 +501,7 @@ async def scan_crypto_ev(
             if yb <= 5 or ya >= 95 or (ya - yb) > 8:
                 continue
             rem_sec = close_ts - now_ts
-            if rem_sec <= 60:
+            if rem_sec <= min_hours * 3600.0:
                 continue
             t_years = rem_sec / (365.0 * 86400.0)
             fair_p = _bs_digital_call(spot, strike, t_years, vol_annual)
@@ -534,9 +536,69 @@ async def scan_crypto_ev(
         "spot_usd": round(spot, 2),
         "spot_source": spot_src,
         "vol_annual": vol_annual,
+        "min_hours": min_hours,
         "series": series,
         "edges_found": len(edges),
         "edges": edges[:20],
         "note": "Model estimate via driftless lognormal digital call N(d2). Sensitive to vol_annual assumption.",
+        "timestamp": int(time.time()),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 4. Closing Line Value (CLV) Snapshot Helper (v9.7)
+# ---------------------------------------------------------------------------
+
+@router.get("/scanner/clv-snapshot")
+async def clv_snapshot(
+    tickers: str = Query(..., description="Comma-separated Kalshi tickers (optional :entry_cents suffix, e.g. KXNBAGAME-...:47)"),
+) -> dict[str, Any]:
+    """Snapshot live Kalshi v2 bid/ask/mid/status/result for tracking CLV and grading open paper cards."""
+    raw_items = [t.strip() for t in tickers.split(",") if t.strip()][:25]
+    if not raw_items:
+        return {"ok": False, "error": "Provide at least one ticker.", "snapshots": []}
+
+    parsed_req: list[tuple[str, float | None]] = []
+    for item in raw_items:
+        if ":" in item:
+            tk_s, ec_s = item.split(":", 1)
+            try:
+                parsed_req.append((tk_s.strip().upper(), float(ec_s)))
+            except ValueError:
+                parsed_req.append((tk_s.strip().upper(), None))
+        else:
+            parsed_req.append((item.upper(), None))
+
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+        async def _one(tk: str, entry_c: float | None) -> dict[str, Any]:
+            r = await client.get(f"{KALSHI_BASE}/markets/{tk}")
+            if r.status_code != 200:
+                return {"ticker": tk, "ok": False, "error": f"HTTP {r.status_code}"}
+            m = (r.json() or {}).get("market") or {}
+            yb = _to_cents(m.get("yes_bid_dollars") or m.get("yes_bid"))
+            ya = _to_cents(m.get("yes_ask_dollars") or m.get("yes_ask"))
+            mid = round((yb + ya) / 2.0, 2) if (yb is not None and ya is not None) else None
+            clv_c = round(mid - entry_c, 2) if (mid is not None and entry_c is not None) else None
+            clv_pct = round(((mid - entry_c) / entry_c) * 100.0, 2) if (clv_c is not None and entry_c and entry_c > 0) else None
+            return {
+                "ticker": tk,
+                "ok": True,
+                "status": m.get("status"),
+                "result": m.get("result") or None,
+                "yes_bid_cents": yb,
+                "yes_ask_cents": ya,
+                "mid_cents": mid,
+                "entry_cents": entry_c,
+                "clv_cents": clv_c,
+                "clv_pct": clv_pct,
+                "volume": float(m.get("volume_fp") or m.get("volume") or 0),
+            }
+
+        snaps = await asyncio.gather(*[_one(tk, ec) for tk, ec in parsed_req])
+
+    return {
+        "ok": True,
+        "count": len(snaps),
+        "snapshots": snaps,
         "timestamp": int(time.time()),
     }
