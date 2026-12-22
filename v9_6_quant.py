@@ -424,29 +424,46 @@ async def scan_plus_ev_all(
 # 3. Crypto Binary Fair-Value Pricer (KXBTCD / KXETHD)
 # ---------------------------------------------------------------------------
 
-async def _fetch_crypto_spot(client: httpx.AsyncClient, symbol: str) -> tuple[float | None, str]:
-    sym = symbol.upper()
-    cg_id = "bitcoin" if sym == "BTC" else "ethereum"
+_CRYPTO_MAP: dict[str, tuple[str, str, float]] = {
+    "BTC": ("KXBTCD", "bitcoin", 0.35),
+    "ETH": ("KXETHD", "ethereum", 0.45),
+    "SOL": ("KXSOLD", "solana", 0.58),
+    "XRP": ("KXXRPD", "ripple", 0.55),
+    "DOGE": ("KXDOGED", "dogecoin", 0.65),
+    "BNB": ("KXBNBD", "binancecoin", 0.42),
+}
+
+
+async def _fetch_all_crypto_spots(client: httpx.AsyncClient, symbols: list[str]) -> tuple[dict[str, float], str]:
+    ids = ",".join(_CRYPTO_MAP[s][1] for s in symbols if s in _CRYPTO_MAP)
+    spots: dict[str, float] = {}
     try:
         r = await client.get(
-            f"https://api.coingecko.com/api/v3/simple/price",
-            params={"ids": cg_id, "vs_currencies": "usd"},
+            "https://api.coingecko.com/api/v3/simple/price",
+            params={"ids": ids, "vs_currencies": "usd"},
         )
         if r.status_code == 200:
-            px = (r.json() or {}).get(cg_id, {}).get("usd")
-            if px:
-                return float(px), "coingecko"
+            data = r.json() or {}
+            for s in symbols:
+                cg_id = _CRYPTO_MAP[s][1]
+                px = (data.get(cg_id) or {}).get("usd")
+                if px:
+                    spots[s] = float(px)
+            if spots:
+                return spots, "coingecko"
     except Exception:
         pass
-    try:
-        r2 = await client.get(f"https://api.coinbase.com/v2/prices/{sym}-USD/spot")
-        if r2.status_code == 200:
-            amt = (r2.json() or {}).get("data", {}).get("amount")
-            if amt:
-                return float(amt), "coinbase"
-    except Exception:
-        pass
-    return None, "unavailable"
+    # Fallback to Coinbase spot per symbol
+    for s in symbols:
+        try:
+            r2 = await client.get(f"https://api.coinbase.com/v2/prices/{s}-USD/spot")
+            if r2.status_code == 200:
+                amt = (r2.json() or {}).get("data", {}).get("amount")
+                if amt:
+                    spots[s] = float(amt)
+        except Exception:
+            continue
+    return spots, "coinbase" if spots else "unavailable"
 
 
 def _parse_strike(ticker: str) -> float | None:
@@ -461,86 +478,109 @@ def _parse_strike(ticker: str) -> float | None:
 
 @router.get("/scanner/crypto-ev")
 async def scan_crypto_ev(
-    symbol: str = Query("BTC", pattern="^(BTC|ETH|btc|eth)$"),
-    vol_annual: float = Query(0.35, ge=0.10, le=1.80, description="Annualized volatility assumption"),
+    symbol: str = Query("ALL", description="ALL or BTC, ETH, SOL, XRP, DOGE, BNB"),
+    vol_annual: float | None = Query(None, ge=0.10, le=1.80, description="Override annualized volatility for all symbols"),
     min_hours: float = Query(0.5, ge=0.05, le=72.0, description="Skip ultra-short expiries under this many hours"),
     min_ev_pct: float = Query(1.0, ge=-5.0, le=50.0),
     bankroll_usd: float = Query(1000.0, ge=50.0, le=100000.0),
     max_cap_usd: float = Query(50.0, ge=5.0, le=5000.0),
 ) -> dict[str, Any]:
-    """Price active Kalshi BTC/ETH threshold binaries using driftless lognormal digital call formula."""
-    sym = symbol.upper()
-    series = "KXBTCD" if sym == "BTC" else "KXETHD"
+    """Price active Kalshi crypto threshold binaries (BTC/ETH/SOL/XRP/DOGE/BNB) using driftless lognormal N(d2)."""
+    sym_u = symbol.strip().upper()
+    if sym_u == "ALL":
+        symbols = list(_CRYPTO_MAP.keys())
+    elif sym_u in _CRYPTO_MAP:
+        symbols = [sym_u]
+    else:
+        return {"ok": False, "error": f"Unsupported symbol '{sym_u}'. Use ALL or {', '.join(_CRYPTO_MAP.keys())}.", "edges": []}
+
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        (spot, spot_src), r_ev = await asyncio.gather(
-            _fetch_crypto_spot(client, sym),
+        spot_task = _fetch_all_crypto_spots(client, symbols)
+        ev_tasks = [
             client.get(
                 f"{KALSHI_BASE}/events",
-                params={"series_ticker": series, "status": "open", "with_nested_markets": "true", "limit": 4},
-            ),
-        )
-    if spot is None:
-        return {"ok": False, "error": f"Unable to fetch live {sym} spot price.", "edges": []}
-    if r_ev.status_code != 200:
-        return {"ok": False, "error": f"Kalshi HTTP {r_ev.status_code}", "edges": []}
+                params={"series_ticker": _CRYPTO_MAP[s][0], "status": "open", "with_nested_markets": "true", "limit": 3},
+            )
+            for s in symbols
+        ]
+        results = await asyncio.gather(spot_task, *ev_tasks)
+
+    spots, spot_src = results[0]
+    ev_responses = results[1:]
+    if not spots:
+        return {"ok": False, "error": "Unable to fetch live crypto spot prices.", "edges": []}
 
     now_ts = time.time()
     edges: list[dict[str, Any]] = []
-    for ev in (r_ev.json() or {}).get("events") or []:
-        ev_tk = str(ev.get("event_ticker") or "")
-        for m in (ev.get("markets") or []):
-            if str(m.get("status") or "").lower() not in ("open", "active"):
-                continue
-            tk = str(m.get("ticker") or "")
-            strike = _parse_strike(tk)
-            yb = _to_cents(m.get("yes_bid_dollars") or m.get("yes_bid"))
-            ya = _to_cents(m.get("yes_ask_dollars") or m.get("yes_ask"))
-            close_ts = _parse_iso_ts(m.get("close_time") or m.get("expiration_time"))
-            if strike is None or yb is None or ya is None or close_ts is None:
-                continue
-            if yb <= 5 or ya >= 95 or (ya - yb) > 8:
-                continue
-            rem_sec = close_ts - now_ts
-            if rem_sec <= min_hours * 3600.0:
-                continue
-            t_years = rem_sec / (365.0 * 86400.0)
-            fair_p = _bs_digital_call(spot, strike, t_years, vol_annual)
-            ask_p = ya / 100.0
-            bid_p = yb / 100.0
-            eff_taker = ask_p + _kalshi_taker_fee(1.0, ask_p)
-            ev_t = ((fair_p - eff_taker) / eff_taker) * 100.0
-            ev_m = ((fair_p - bid_p) / bid_p) * 100.0
-            if max(ev_t, ev_m) < min_ev_pct:
-                continue
-            vol_fp = float(m.get("volume_fp") or m.get("volume") or 0)
-            edges.append({
-                "event_ticker": ev_tk,
-                "ticker": tk,
-                "strike": strike,
-                "hours_to_expiry": round(rem_sec / 3600.0, 2),
-                "fair_prob_cents": round(fair_p * 100.0, 1),
-                "yes_bid_cents": yb,
-                "yes_ask_cents": ya,
-                "spread_cents": round(ya - yb, 1),
-                "volume": round(vol_fp, 0),
-                "ev_taker_roi_pct": round(ev_t, 2),
-                "ev_maker_roi_pct": round(ev_m, 2),
-                "quarter_kelly_maker_usd": _quarter_kelly(fair_p, bid_p, bankroll_usd, max_cap_usd),
-                "signal": "TAKER_PLUS_EV" if ev_t >= 1.0 else "MAKER_PLUS_EV",
-            })
+    by_symbol: dict[str, Any] = {}
+    for sym, r_ev in zip(symbols, ev_responses):
+        ser, _, def_vol = _CRYPTO_MAP[sym]
+        spot = spots.get(sym)
+        sigma = vol_annual if vol_annual is not None else def_vol
+        sym_edges = 0
+        if spot is None or r_ev.status_code != 200:
+            by_symbol[sym] = {"series": ser, "spot_usd": spot, "vol_annual": sigma, "edges": 0, "ok": False}
+            continue
+
+        for ev in (r_ev.json() or {}).get("events") or []:
+            ev_tk = str(ev.get("event_ticker") or "")
+            for m in (ev.get("markets") or []):
+                if str(m.get("status") or "").lower() not in ("open", "active"):
+                    continue
+                tk = str(m.get("ticker") or "")
+                strike = _parse_strike(tk)
+                yb = _to_cents(m.get("yes_bid_dollars") or m.get("yes_bid"))
+                ya = _to_cents(m.get("yes_ask_dollars") or m.get("yes_ask"))
+                close_ts = _parse_iso_ts(m.get("close_time") or m.get("expiration_time"))
+                if strike is None or yb is None or ya is None or close_ts is None:
+                    continue
+                if yb <= 5 or ya >= 95 or (ya - yb) > 8:
+                    continue
+                rem_sec = close_ts - now_ts
+                if rem_sec <= min_hours * 3600.0:
+                    continue
+                t_years = rem_sec / (365.0 * 86400.0)
+                fair_p = _bs_digital_call(spot, strike, t_years, sigma)
+                ask_p = ya / 100.0
+                bid_p = yb / 100.0
+                eff_taker = ask_p + _kalshi_taker_fee(1.0, ask_p)
+                ev_t = ((fair_p - eff_taker) / eff_taker) * 100.0
+                ev_m = ((fair_p - bid_p) / bid_p) * 100.0
+                if max(ev_t, ev_m) < min_ev_pct:
+                    continue
+                vol_fp = float(m.get("volume_fp") or m.get("volume") or 0)
+                sym_edges += 1
+                edges.append({
+                    "symbol": sym,
+                    "series": ser,
+                    "event_ticker": ev_tk,
+                    "ticker": tk,
+                    "spot_usd": round(spot, 6 if spot < 1 else 2),
+                    "strike": strike,
+                    "vol_annual": sigma,
+                    "hours_to_expiry": round(rem_sec / 3600.0, 2),
+                    "fair_prob_cents": round(fair_p * 100.0, 1),
+                    "yes_bid_cents": yb,
+                    "yes_ask_cents": ya,
+                    "spread_cents": round(ya - yb, 1),
+                    "volume": round(vol_fp, 0),
+                    "ev_taker_roi_pct": round(ev_t, 2),
+                    "ev_maker_roi_pct": round(ev_m, 2),
+                    "quarter_kelly_maker_usd": _quarter_kelly(fair_p, bid_p, bankroll_usd, max_cap_usd),
+                    "signal": "TAKER_PLUS_EV" if ev_t >= 1.0 else "MAKER_PLUS_EV",
+                })
+        by_symbol[sym] = {"series": ser, "spot_usd": round(spot, 6 if spot < 1 else 2), "vol_annual": sigma, "edges": sym_edges, "ok": True}
 
     edges.sort(key=lambda x: (x["ev_taker_roi_pct"], x["ev_maker_roi_pct"]), reverse=True)
     return {
         "ok": True,
-        "symbol": sym,
-        "spot_usd": round(spot, 2),
+        "mode": sym_u,
         "spot_source": spot_src,
-        "vol_annual": vol_annual,
         "min_hours": min_hours,
-        "series": series,
+        "by_symbol": by_symbol,
         "edges_found": len(edges),
-        "edges": edges[:20],
-        "note": "Model estimate via driftless lognormal digital call N(d2). Sensitive to vol_annual assumption.",
+        "edges": edges[:40],
+        "note": "All 6 live Kalshi crypto threshold series (BTC/ETH/SOL/XRP/DOGE/BNB). Driftless lognormal digital call N(d2); sensitive to vol_annual.",
         "timestamp": int(time.time()),
     }
 
