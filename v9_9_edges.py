@@ -19,7 +19,10 @@ from hedge_ev_v9_4 import (
     HEADERS,
     HTTP_TIMEOUT,
     KALSHI_BASE,
+    _get_series_fee_info,
+    _kalshi_maker_fee_scaled,
     _kalshi_taker_fee,
+    _kalshi_taker_fee_scaled,
     _pm_us_taker_fee,
     _to_cents,
 )
@@ -39,31 +42,6 @@ _SCAN_SERIES = [
     "KXDOGED",
     "KXBNBD",
 ]
-
-_SERIES_FEE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
-
-
-async def _get_series_fee_info(client: httpx.AsyncClient, series_ticker: str) -> dict[str, Any]:
-    ser = series_ticker.strip().upper()
-    now = time.time()
-    cached = _SERIES_FEE_CACHE.get(ser)
-    if cached and (now - cached[0]) < 3600:
-        return cached[1]
-    try:
-        r = await client.get(f"{KALSHI_BASE}/series/{ser}")
-        if r.status_code == 200:
-            s = (r.json() or {}).get("series") or {}
-            info = {
-                "series": ser,
-                "fee_type": s.get("fee_type") or "quadratic",
-                "fee_multiplier": float(s.get("fee_multiplier") or 1.0),
-                "has_maker_fee": "maker" in str(s.get("fee_type") or "").lower(),
-            }
-            _SERIES_FEE_CACHE[ser] = (now, info)
-            return info
-    except Exception:
-        pass
-    return {"series": ser, "fee_type": "unknown_assume_quadratic", "fee_multiplier": 1.0, "has_maker_fee": False}
 
 
 def _parse_ask_ladder_from_opp_bids(opp_levels: list[Any] | None) -> list[tuple[float, float]]:
@@ -134,8 +112,8 @@ async def market_fee_check(
         info = await _get_series_fee_info(client, ser)
     mult = float(info.get("fee_multiplier") or 1.0)
     base_taker = _kalshi_taker_fee(contracts, p)
-    scaled_taker = math.ceil(0.07 * mult * contracts * p * (1.0 - p) * 100.0 - 1e-12) / 100.0
-    est_maker = round(0.0175 * mult * contracts * p * (1.0 - p), 2) if info.get("has_maker_fee") else 0.0
+    scaled_taker = _kalshi_taker_fee_scaled(contracts, p, mult)
+    est_maker = round(_kalshi_maker_fee_scaled(contracts, p, mult, bool(info.get("has_maker_fee"))), 2)
     return {
         "ok": True,
         "ticker": tk,
@@ -283,7 +261,7 @@ async def route_best_venue(
 
     mult = float(fee_info.get("fee_multiplier") or 1.0)
     def _k_fee(q: float, p: float) -> float:
-        return math.ceil(0.07 * mult * q * p * (1.0 - p) * 100.0 - 1e-12) / 100.0
+        return _kalshi_taker_fee_scaled(q, p, mult)
 
     k_only = _sweep_cost(k_ladder, size_contracts, _k_fee)
 

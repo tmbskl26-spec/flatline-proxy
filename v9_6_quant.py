@@ -22,8 +22,11 @@ from hedge_ev_v9_4 import (
     KALSHI_BASE,
     ODDS_API_BASE,
     _american_to_implied,
+    _get_series_fee_info,
     _kalshi_event_date,
+    _kalshi_maker_fee_scaled,
     _kalshi_taker_fee,
+    _kalshi_taker_fee_scaled,
     _norm_team,
     _parse_iso_ts,
     _quarter_kelly,
@@ -233,7 +236,7 @@ async def _scan_one_sport(
     bankroll_usd: float,
     max_cap_usd: float,
 ) -> dict[str, Any]:
-    r_odds, r_k = await asyncio.gather(
+    r_odds, r_k, fee_info = await asyncio.gather(
         client.get(
             f"{ODDS_API_BASE}/sports/{sport}/odds",
             params={"apiKey": api_key, "regions": "us,eu", "markets": "h2h", "oddsFormat": "american"},
@@ -242,6 +245,7 @@ async def _scan_one_sport(
             f"{KALSHI_BASE}/events",
             params={"series_ticker": k_series, "status": "open", "with_nested_markets": "true", "limit": 40},
         ),
+        _get_series_fee_info(client, k_series),
     )
     if r_odds.status_code != 200 or r_k.status_code != 200:
         return {"sport": sport, "series": k_series, "ok": False, "matched": 0, "edges": []}
@@ -351,9 +355,14 @@ async def _scan_one_sport(
             fair_p = matched_probs[sub]
             ask_p = ya / 100.0
             bid_p = (yb / 100.0) if (yb is not None and 0 < yb < 100) else max(0.01, ask_p - 0.02)
-            eff_taker = ask_p + _kalshi_taker_fee(1.0, ask_p)
+            fee_mult = float(fee_info.get("fee_multiplier") or 1.0)
+            has_maker_fee = bool(fee_info.get("has_maker_fee"))
+            fee_t = _kalshi_taker_fee_scaled(1.0, ask_p, fee_mult)
+            fee_m = _kalshi_maker_fee_scaled(1.0, bid_p, fee_mult, has_maker_fee)
+            eff_taker = ask_p + fee_t
+            eff_maker = bid_p + fee_m
             ev_t = ((fair_p - eff_taker) / eff_taker) * 100.0
-            ev_m = ((fair_p - bid_p) / bid_p) * 100.0
+            ev_m = ((fair_p - eff_maker) / eff_maker) * 100.0
             if max(ev_t, ev_m) < min_ev_pct:
                 continue
             edges.append({
@@ -364,10 +373,15 @@ async def _scan_one_sport(
                 "fair_prob_cents": round(fair_p * 100.0, 1),
                 "yes_bid_cents": yb,
                 "yes_ask_cents": ya,
+                "fee_type": fee_info["fee_type"],
+                "fee_multiplier": fee_mult,
+                "has_maker_fee": has_maker_fee,
+                "est_taker_fee_cents": round(fee_t * 100.0, 2),
+                "est_maker_fee_cents": round(fee_m * 100.0, 2),
                 "ev_taker_roi_pct": round(ev_t, 2),
                 "ev_maker_roi_pct": round(ev_m, 2),
                 "quarter_kelly_taker_usd": _quarter_kelly(fair_p, eff_taker, bankroll_usd, max_cap_usd),
-                "quarter_kelly_maker_usd": _quarter_kelly(fair_p, bid_p, bankroll_usd, max_cap_usd),
+                "quarter_kelly_maker_usd": _quarter_kelly(fair_p, eff_maker, bankroll_usd, max_cap_usd),
                 "ref_source": matched_ref["source"],
                 "ref_matchup": matched_ref["matchup"],
                 "ref_date": str(matched_ref["date"]),
@@ -503,23 +517,28 @@ async def scan_crypto_ev(
             )
             for s in symbols
         ]
-        results = await asyncio.gather(spot_task, *ev_tasks)
+        fee_tasks = [_get_series_fee_info(client, _CRYPTO_MAP[s][0]) for s in symbols]
+        results = await asyncio.gather(spot_task, *ev_tasks, *fee_tasks)
 
     spots, spot_src = results[0]
-    ev_responses = results[1:]
+    n_sym = len(symbols)
+    ev_responses = results[1:1 + n_sym]
+    fee_infos = results[1 + n_sym:]
     if not spots:
         return {"ok": False, "error": "Unable to fetch live crypto spot prices.", "edges": []}
 
     now_ts = time.time()
     edges: list[dict[str, Any]] = []
     by_symbol: dict[str, Any] = {}
-    for sym, r_ev in zip(symbols, ev_responses):
+    for sym, r_ev, fee_info in zip(symbols, ev_responses, fee_infos):
         ser, _, def_vol = _CRYPTO_MAP[sym]
         spot = spots.get(sym)
         sigma = vol_annual if vol_annual is not None else def_vol
+        fee_mult = float(fee_info.get("fee_multiplier") or 1.0)
+        has_maker_fee = bool(fee_info.get("has_maker_fee"))
         sym_edges = 0
         if spot is None or r_ev.status_code != 200:
-            by_symbol[sym] = {"series": ser, "spot_usd": spot, "vol_annual": sigma, "edges": 0, "ok": False}
+            by_symbol[sym] = {"series": ser, "spot_usd": spot, "vol_annual": sigma, "fee_type": fee_info["fee_type"], "edges": 0, "ok": False}
             continue
 
         for ev in (r_ev.json() or {}).get("events") or []:
@@ -543,9 +562,12 @@ async def scan_crypto_ev(
                 fair_p = _bs_digital_call(spot, strike, t_years, sigma)
                 ask_p = ya / 100.0
                 bid_p = yb / 100.0
-                eff_taker = ask_p + _kalshi_taker_fee(1.0, ask_p)
+                fee_t = _kalshi_taker_fee_scaled(1.0, ask_p, fee_mult)
+                fee_m = _kalshi_maker_fee_scaled(1.0, bid_p, fee_mult, has_maker_fee)
+                eff_taker = ask_p + fee_t
+                eff_maker = bid_p + fee_m
                 ev_t = ((fair_p - eff_taker) / eff_taker) * 100.0
-                ev_m = ((fair_p - bid_p) / bid_p) * 100.0
+                ev_m = ((fair_p - eff_maker) / eff_maker) * 100.0
                 if max(ev_t, ev_m) < min_ev_pct:
                     continue
                 vol_fp = float(m.get("volume_fp") or m.get("volume") or 0)
@@ -563,13 +585,18 @@ async def scan_crypto_ev(
                     "yes_bid_cents": yb,
                     "yes_ask_cents": ya,
                     "spread_cents": round(ya - yb, 1),
+                    "fee_type": fee_info["fee_type"],
+                    "fee_multiplier": fee_mult,
+                    "has_maker_fee": has_maker_fee,
+                    "est_taker_fee_cents": round(fee_t * 100.0, 2),
+                    "est_maker_fee_cents": round(fee_m * 100.0, 2),
                     "volume": round(vol_fp, 0),
                     "ev_taker_roi_pct": round(ev_t, 2),
                     "ev_maker_roi_pct": round(ev_m, 2),
-                    "quarter_kelly_maker_usd": _quarter_kelly(fair_p, bid_p, bankroll_usd, max_cap_usd),
+                    "quarter_kelly_maker_usd": _quarter_kelly(fair_p, eff_maker, bankroll_usd, max_cap_usd),
                     "signal": "TAKER_PLUS_EV" if ev_t >= 1.0 else "MAKER_PLUS_EV",
                 })
-        by_symbol[sym] = {"series": ser, "spot_usd": round(spot, 6 if spot < 1 else 2), "vol_annual": sigma, "edges": sym_edges, "ok": True}
+        by_symbol[sym] = {"series": ser, "spot_usd": round(spot, 6 if spot < 1 else 2), "vol_annual": sigma, "fee_type": fee_info["fee_type"], "edges": sym_edges, "ok": True}
 
     edges.sort(key=lambda x: (x["ev_taker_roi_pct"], x["ev_maker_roi_pct"]), reverse=True)
     return {

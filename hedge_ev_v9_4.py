@@ -37,6 +37,49 @@ def _kalshi_taker_fee(contracts: float, price: float) -> float:
     return math.ceil(0.07 * contracts * price * (1.0 - price) * 100.0 - 1e-12) / 100.0
 
 
+def _kalshi_taker_fee_scaled(contracts: float, price: float, fee_multiplier: float = 1.0) -> float:
+    if contracts <= 0 or price <= 0.0 or price >= 1.0:
+        return 0.0
+    return math.ceil(0.07 * fee_multiplier * contracts * price * (1.0 - price) * 100.0 - 1e-12) / 100.0
+
+
+def _kalshi_maker_fee_scaled(
+    contracts: float,
+    price: float,
+    fee_multiplier: float = 1.0,
+    has_maker_fee: bool = False,
+) -> float:
+    if not has_maker_fee or contracts <= 0 or price <= 0.0 or price >= 1.0:
+        return 0.0
+    return 0.0175 * fee_multiplier * contracts * price * (1.0 - price)
+
+
+_SERIES_FEE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+async def _get_series_fee_info(client: httpx.AsyncClient, series_ticker: str) -> dict[str, Any]:
+    ser = series_ticker.strip().upper()
+    now = time.time()
+    cached = _SERIES_FEE_CACHE.get(ser)
+    if cached and (now - cached[0]) < 3600:
+        return cached[1]
+    try:
+        r = await client.get(f"{KALSHI_BASE}/series/{ser}")
+        if r.status_code == 200:
+            s = (r.json() or {}).get("series") or {}
+            info = {
+                "series": ser,
+                "fee_type": s.get("fee_type") or "quadratic",
+                "fee_multiplier": float(s.get("fee_multiplier") or 1.0),
+                "has_maker_fee": "maker" in str(s.get("fee_type") or "").lower(),
+            }
+            _SERIES_FEE_CACHE[ser] = (now, info)
+            return info
+    except Exception:
+        pass
+    return {"series": ser, "fee_type": "unknown_assume_quadratic", "fee_multiplier": 1.0, "has_maker_fee": False}
+
+
 def _pm_us_taker_fee(contracts: float, price: float) -> float:
     if contracts <= 0 or price <= 0.0 or price >= 1.0:
         return 0.0
@@ -628,7 +671,7 @@ async def scan_plus_ev(
     k_series = _ODDS_SPORT_TO_KALSHI.get(sport.lower(), "KXNBAGAME")
 
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        r_odds, r_k = await asyncio.gather(
+        r_odds, r_k, fee_info = await asyncio.gather(
             client.get(
                 f"{ODDS_API_BASE}/sports/{sport}/odds",
                 params={"apiKey": api_key, "regions": "us,eu", "markets": "h2h", "oddsFormat": "american"},
@@ -637,6 +680,7 @@ async def scan_plus_ev(
                 f"{KALSHI_BASE}/events",
                 params={"series_ticker": k_series, "status": "open", "with_nested_markets": "true", "limit": 50},
             ),
+            _get_series_fee_info(client, k_series),
         )
 
     if r_odds.status_code != 200:
@@ -729,10 +773,14 @@ async def scan_plus_ev(
             fair_p = matched_probs[sub]
             ask_p = ya / 100.0
             bid_p = (yb / 100.0) if (yb is not None and 0 < yb < 100) else max(0.01, ask_p - 0.02)
-            fee_taker_1 = _kalshi_taker_fee(1.0, ask_p)
+            fee_mult = float(fee_info.get("fee_multiplier") or 1.0)
+            has_maker_fee = bool(fee_info.get("has_maker_fee"))
+            fee_taker_1 = _kalshi_taker_fee_scaled(1.0, ask_p, fee_mult)
+            fee_maker_1 = _kalshi_maker_fee_scaled(1.0, bid_p, fee_mult, has_maker_fee)
             eff_taker = ask_p + fee_taker_1
+            eff_maker = bid_p + fee_maker_1
             ev_taker_pct = ((fair_p - eff_taker) / eff_taker) * 100.0
-            ev_maker_pct = ((fair_p - bid_p) / bid_p) * 100.0
+            ev_maker_pct = ((fair_p - eff_maker) / eff_maker) * 100.0
             if max(ev_taker_pct, ev_maker_pct) < min_ev_pct:
                 continue
 
@@ -744,10 +792,15 @@ async def scan_plus_ev(
                 "fair_prob_cents": round(fair_p * 100.0, 1),
                 "yes_bid_cents": yb,
                 "yes_ask_cents": ya,
+                "fee_type": fee_info["fee_type"],
+                "fee_multiplier": fee_mult,
+                "has_maker_fee": has_maker_fee,
+                "est_taker_fee_cents": round(fee_taker_1 * 100.0, 2),
+                "est_maker_fee_cents": round(fee_maker_1 * 100.0, 2),
                 "ev_taker_roi_pct": round(ev_taker_pct, 2),
                 "ev_maker_roi_pct": round(ev_maker_pct, 2),
                 "quarter_kelly_taker_usd": _quarter_kelly(fair_p, eff_taker, bankroll_usd, max_cap_usd),
-                "quarter_kelly_maker_usd": _quarter_kelly(fair_p, bid_p, bankroll_usd, max_cap_usd),
+                "quarter_kelly_maker_usd": _quarter_kelly(fair_p, eff_maker, bankroll_usd, max_cap_usd),
                 "ref_source": matched_ref["source"],
                 "ref_matchup": matched_ref["matchup"],
                 "ref_date": str(matched_ref["date"]),
@@ -760,11 +813,12 @@ async def scan_plus_ev(
         "ok": True,
         "sport": sport,
         "kalshi_series": k_series,
+        "fee_info": fee_info,
         "reference_events": len(sharp_events),
         "kalshi_events_scanned": len(k_events),
         "matched_events": matched_events,
         "edges_found": len(edges),
         "edges": edges[:25],
-        "note": "Strict opponent+date (+/-1d) matching. Reference odds used strictly for fair-value devig; execution stays Kalshi v2 / Polymarket US only (paper mode).",
+        "note": "Strict opponent+date (+/-1d) matching with live per-series Kalshi maker/taker fees. Reference odds used strictly for fair-value devig; execution stays Kalshi v2 / Polymarket US only (paper mode).",
         "timestamp": int(time.time()),
     }
