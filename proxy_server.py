@@ -103,6 +103,7 @@ from ops_v9_0 import router as v9_0_router
 from analytics_v9_1 import router as v9_1_router
 from preflight_v9_2 import router as v9_2_router
 from game_dip_sim_v9_3 import router as v9_3_router
+from hedge_ev_v9_4 import router as v9_4_router
 app.include_router(upgrades_router)
 app.include_router(v8_5_router)
 app.include_router(v8_6_router)
@@ -113,3 +114,4 @@ app.include_router(v9_0_router)
 app.include_router(v9_1_router)
 app.include_router(v9_2_router)
 app.include_router(v9_3_router)
+app.include_router(v9_4_router)

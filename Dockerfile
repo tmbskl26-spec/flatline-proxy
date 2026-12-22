@@ -14,6 +14,7 @@ COPY ops_v9_0.py .
 COPY analytics_v9_1.py .
 COPY preflight_v9_2.py .
 COPY game_dip_sim_v9_3.py .
+COPY hedge_ev_v9_4.py .
 COPY index.html .
 EXPOSE 8000
 CMD ["uvicorn", "proxy_server:app", "--host", "0.0.0.0", "--port", "8000"]

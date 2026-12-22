@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v9.3 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v9.4 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -151,6 +151,28 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="mut mono" id="gdSimStatus" style="margin-top:6px">Params: Series · Games · Pre-game ¢ / Dip ¢ · TP ¢ / SL ¢ (0=hold) · Stake $ / Fee mode.</div>
 <div class="grid g4" id="gdSimStats" style="margin-top:8px"></div>
 <div id="gdSimOut" style="margin-top:8px"></div>
+</div>
+<div class="panel">
+<div class="btw">
+<div><h3>v9.4 In-Game Dip Hedging Strategy Simulator &amp; Live Hedge Calc</h3><div class="mut">Compare 5 strategies across full-game dips: Hold, Equal-Profit Lock, Free-Roll, Stop-Loss &amp; 50/50 Ladder (<span class="mono">/simulate/hedge-strategies</span> · <span class="mono">/backtest/hedge-strategies</span> · <span class="mono">/hedge/live-calc</span>)</div></div>
+<div class="row"><button class="btn bp bsm" id="hgSimBtn" type="button">Simulate 5 Strategies</button><button class="btn bsm" id="hgBtBtn" type="button">Backtest Real Games</button><button class="btn btg bsm" id="hgCalcBtn" type="button">Live Hedge Calc</button></div>
+</div>
+<div class="grid g4" style="margin-top:8px">
+<div class="row" style="gap:4px"><select class="inp" id="hgMode" style="flex:1" title="Entry mode"><option value="dip">Dip Entry</option><option value="pregame">Pre-Game</option></select><select class="inp" id="hgVen" style="flex:1" title="Venue"><option value="kalshi">Kalshi</option><option value="polymarket_us">Poly US</option></select></div>
+<div class="row" style="gap:4px"><input class="inp" id="hgTrig" type="number" value="10" min="3" max="40" style="flex:1" title="Hedge Trigger +¢"><input class="inp" id="hgCur" type="number" value="68" min="1" max="99" style="flex:1" title="Current ¢ (Live Calc)"></div>
+<div class="row" style="gap:4px"><input class="inp" id="hgPre" type="number" value="58" min="10" max="90" style="flex:1" title="Entry / Pre-game ¢"><input class="inp" id="hgDip" type="number" value="10" min="2" max="35" style="flex:1" title="Dip ¢"></div>
+<div class="row" style="gap:4px"><input class="inp" id="hgSl" type="number" value="12" min="0" max="50" style="flex:1" title="Stop-Loss ¢"><input class="inp" id="hgStk" type="number" value="25" min="1" max="500" style="flex:1" title="Stake $"></div>
+</div>
+<div class="mut mono" id="hgStatus" style="margin-top:6px">Params: Mode/Venue · Hedge Trigger +¢ / Current ¢ · Entry ¢ / Dip ¢ · SL ¢ / Stake $. Uses fee toggle from panel above.</div>
+<div id="hgOut" style="margin-top:8px"></div>
+</div>
+<div class="panel">
+<div class="btw">
+<div><h3>v9.4 Reference Consensus +EV Scanner</h3><div class="mut">Fee-adjusted Kalshi v2 taker &amp; maker edges vs. devigged fair probability (<span class="mono">GET /scanner/ev</span> · Paper Mode Only)</div></div>
+<div class="row"><select class="inp" id="evSport" style="width:auto;padding:4px 8px;font-size:12px"><option value="basketball_nba">NBA</option><option value="icehockey_nhl">NHL</option><option value="americanfootball_nfl">NFL</option><option value="basketball_ncaab">CBB</option><option value="americanfootball_ncaaf">CFB</option></select><input class="inp" id="evMin" type="number" step="0.5" value="1.0" style="width:68px;padding:4px 6px;font-size:12px" title="Min EV %"><button class="btn bp bsm" id="evScanBtn" type="button">Scan +EV</button></div>
+</div>
+<div class="mut mono" id="evStatus" style="margin-top:6px">Click Scan +EV to compare live Kalshi v2 prices against devigged consensus fair values (1/4-Kelly capped at $50).</div>
+<div id="evOut" style="margin-top:8px"></div>
 </div>
 <div class="panel">
 <div class="btw">
@@ -1768,7 +1790,76 @@ $('csvBtn').onclick=function(){var csv='Date,Venue,Pick,EntryAsk,Spread,Fee,Clos
 if($('injBtn'))$('injBtn').onclick=checkInjuries;if($('injClr'))$('injClr').onclick=function(){$('injBox').style.display='none';};if($('bkBtn'))$('bkBtn').onclick=checkBook;if($('bkTopBtn'))$('bkTopBtn').onclick=checkKalshiTop5;if($('bkCmpBtn'))$('bkCmpBtn').onclick=checkDualBook;if($('opPfBtn'))$('opPfBtn').onclick=runPreflight;if($('rdBtn'))$('rdBtn').onclick=checkRulesDiff;if($('opStatBtn'))$('opStatBtn').onclick=runOpsStatus;if($('opWatchBtn'))$('opWatchBtn').onclick=runOpsWatch;if($('opGrdBtn'))$('opGrdBtn').onclick=runOpsGrader;if($('opRiskBtn'))$('opRiskBtn').onclick=runRiskGuard;if($('opGradeBtn'))$('opGradeBtn').onclick=runGradeCard;if($('opAutoChk'))$('opAutoChk').onchange=toggleOpsAuto;['fvA','fvB','fvM'].forEach(function(i){var el=$(i);if(el)el.oninput=function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');};});var _al=getAlRules();if($('alRoi'))$('alRoi').value=_al.min_net_roi_pct;if($('alDep'))$('alDep').value=_al.min_depth_usd;if($('alDip'))$('alDip').value=_al.min_dip_cents;if($('alSaveBtn'))$('alSaveBtn').onclick=saveAlRules;if($('alTestBtn'))$('alTestBtn').onclick=testAlerts;if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
 ['skVen','skMid','skQty','skFair','skInv','skHrs','skGam','skSpd'].forEach(function(i){var el=$(i);if(el){el.oninput=calcSkew;el.onchange=calcSkew;}});if($('calAddBtn'))$('calAddBtn').onclick=addCalRow;if($('calCsvBtn'))$('calCsvBtn').onclick=expCalCsv;if($('calJsonBtn'))$('calJsonBtn').onclick=expCalJson;if($('calImpBtn'))$('calImpBtn').onclick=function(){if($('calImpFile'))$('calImpFile').click();};if($('calImpFile'))$('calImpFile').onchange=impCalJson;if($('calClrBtn'))$('calClrBtn').onclick=clrCalRows;
 sr(rSp);sr(rGdSp);sr(cArb);sr(rCats);sr(cHedge);sr(calcSkew);sr(rCal);sr(rCr);sr(cCrProj);sr(rCrSp);sr(rSt);sr(cSt);sr(rLg);setTimeout(function(){try{runOpsStatus();}catch(e){}},2000);
-setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
+function runHedgeSim(){
+  var pre=Math.max(10,Math.min(90,+($('hgPre')&&$('hgPre').value)||58));
+  var dip=Math.max(2,Math.min(35,+($('hgDip')&&$('hgDip').value)||10));
+  var trig=Math.max(3,Math.min(40,+($('hgTrig')&&$('hgTrig').value)||10));
+  var sl=Math.max(0,Math.min(50,+($('hgSl')&&$('hgSl').value)||12));
+  var stk=Math.max(1,Math.min(500,+($('hgStk')&&$('hgStk').value)||25));
+  var mode=($('hgMode')&&$('hgMode').value)||'dip';
+  var ven=($('hgVen')&&$('hgVen').value)||'kalshi';
+  var fee=($('gdFee')&&$('gdFee').value)||'maker';
+  var st=$('hgStatus'),out=$('hgOut');
+  if(st)st.textContent='Simulating 5 hedging strategies across 1,000 full-game paths…';if(out)out.innerHTML='';
+  var qs='pregame_cents='+pre+'&entry_mode='+mode+'&dip_cents='+dip+'&hedge_trigger_cents='+trig+'&sl_cents='+sl+'&stake_usd='+stk+'&venue='+ven+'&fee_mode='+fee+'&paths=1000';
+  getJ(getPx()+'/simulate/hedge-strategies?'+qs,20000).then(function(d){
+    if(!d||!d.ok){if(st)st.textContent='Hedge simulation failed.';return;}
+    var tr=d.trigger_rates_pct||{};
+    if(st)st.innerHTML='<strong>Monte Carlo ('+d.filled_paths+'/'+d.paths+' filled)</strong> · Best risk-adj: <span class="b bg">'+esc(d.best_risk_adjusted||'—')+'</span> · TP1 '+tr.hit_hedge_tp1+'% · TP2 '+tr.hit_hedge_tp2+'% · SL '+tr.hit_stop_loss+'%';
+    var rows=(d.strategies||[]).map(function(s){return '<tr><td><strong>'+esc(s.strategy)+'</strong></td><td class="tr mono '+(s.net_pnl_usd>=0?'pos':'neg')+'">'+(s.net_pnl_usd>=0?'+':'')+'$'+Number(s.net_pnl_usd||0).toFixed(2)+'</td><td class="tr mono '+(s.ev_per_trade_usd>=0?'pos':'neg')+'">'+(s.ev_per_trade_usd>=0?'+':'')+'$'+Number(s.ev_per_trade_usd||0).toFixed(2)+'</td><td class="tr mono">'+s.roi_pct+'%</td><td class="tr mono acc">'+s.win_rate_pct+'%</td><td class="tr mono">$'+Number(s.max_drawdown_usd||0).toFixed(2)+'</td><td class="tr mono">'+s.sharpe_like+'</td></tr>';}).join('');
+    if(out)out.innerHTML='<div class="tw"><table><thead><tr><th>Strategy</th><th class="tr">Net P/L</th><th class="tr">EV/Trade</th><th class="tr">ROI %</th><th class="tr">Win %</th><th class="tr">Max DD</th><th class="tr">Sharpe</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="mut" style="font-size:11px;margin-top:4px">'+esc(d.note||'')+'</div>';
+  }).catch(function(e){if(st)st.textContent='Hedge simulation unavailable ('+(e&&e.message||'error')+').';});
+}
+function runHedgeBacktest(){
+  var ser=($('gdSer')&&$('gdSer').value)||'KXNBAGAME';
+  var games=Math.max(5,Math.min(25,parseInt(($('gdGames')&&$('gdGames').value)||'15',10)||15));
+  var dip=Math.max(2,Math.min(35,+($('hgDip')&&$('hgDip').value)||10));
+  var trig=Math.max(3,Math.min(40,+($('hgTrig')&&$('hgTrig').value)||10));
+  var sl=Math.max(0,Math.min(50,+($('hgSl')&&$('hgSl').value)||12));
+  var stk=Math.max(1,Math.min(500,+($('hgStk')&&$('hgStk').value)||25));
+  var mode=($('hgMode')&&$('hgMode').value)||'dip';
+  var fee=($('gdFee')&&$('gdFee').value)||'maker';
+  var st=$('hgStatus'),out=$('hgOut');
+  if(st)st.textContent='Replaying settled '+ser+' 1-min candlesticks across 5 hedge strategies…';if(out)out.innerHTML='';
+  var qs='series='+encodeURIComponent(ser)+'&games='+games+'&entry_mode='+mode+'&dip_cents='+dip+'&hedge_trigger_cents='+trig+'&sl_cents='+sl+'&stake_usd='+stk+'&fee_mode='+fee;
+  getJ(getPx()+'/backtest/hedge-strategies?'+qs,35000).then(function(d){
+    if(!d||!d.ok){if(st)st.textContent='Hedge backtest failed: '+((d&&d.error)||'no data');return;}
+    if(st)st.innerHTML='<strong>'+esc(d.series)+' Real 1m ('+d.filled_games+' games)</strong> · Best risk-adj: <span class="b bg">'+esc(d.best_risk_adjusted||'—')+'</span>';
+    var rows=(d.strategies||[]).map(function(s){return '<tr><td><strong>'+esc(s.strategy)+'</strong></td><td class="tr mono '+(s.net_pnl_usd>=0?'pos':'neg')+'">'+(s.net_pnl_usd>=0?'+':'')+'$'+Number(s.net_pnl_usd||0).toFixed(2)+'</td><td class="tr mono '+(s.ev_per_trade_usd>=0?'pos':'neg')+'">'+(s.ev_per_trade_usd>=0?'+':'')+'$'+Number(s.ev_per_trade_usd||0).toFixed(2)+'</td><td class="tr mono">'+s.roi_pct+'%</td><td class="tr mono acc">'+s.win_rate_pct+'%</td><td class="tr mono">$'+Number(s.max_drawdown_usd||0).toFixed(2)+'</td><td class="tr mono">'+s.sharpe_like+'</td></tr>';}).join('');
+    if(out)out.innerHTML='<div class="tw"><table><thead><tr><th>Strategy</th><th class="tr">Net P/L</th><th class="tr">EV/Trade</th><th class="tr">ROI %</th><th class="tr">Win %</th><th class="tr">Max DD</th><th class="tr">Sharpe</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+  }).catch(function(e){if(st)st.textContent='Hedge backtest unavailable ('+(e&&e.message||'error')+').';});
+}
+function runLiveHedgeCalc(){
+  var ent=Math.max(1,Math.min(99,+($('hgPre')&&$('hgPre').value)||58));
+  var cur=Math.max(1,Math.min(99,+($('hgCur')&&$('hgCur').value)||68));
+  var stk=Math.max(1,Math.min(1000,+($('hgStk')&&$('hgStk').value)||25));
+  var ven=($('hgVen')&&$('hgVen').value)||'kalshi';
+  var fee=($('gdFee')&&$('gdFee').value)||'maker';
+  var st=$('hgStatus'),out=$('hgOut');
+  if(st)st.textContent='Calculating exact fee-adjusted hedge options…';
+  var qs='entry_cents='+ent+'&stake_usd='+stk+'&current_yes_cents='+cur+'&venue='+ven+'&fee_mode='+fee;
+  getJ(getPx()+'/hedge/live-calc?'+qs,12000).then(function(d){
+    if(!d||!d.ok){if(st)st.textContent='Live hedge calc failed.';return;}
+    var p=d.position||{};
+    if(st)st.innerHTML='<strong>'+esc(d.venue.toUpperCase())+'</strong> · Entry '+p.entry_cents+'¢ → Current '+p.current_cents+'¢ (Opp '+p.opposite_cents+'¢ · '+p.contracts+' ctr · BE opp '+p.breakeven_opposite_cents+'¢)';
+    var rows=(d.strategies||[]).map(function(s){return '<tr><td><strong>'+esc(s.name)+'</strong></td><td class="tr mono">'+s.hedge_contracts+' ctr</td><td class="tr mono">$'+Number(s.hedge_cost_usd||0).toFixed(2)+'</td><td class="tr mono">$'+Number(s.hedge_fee_usd||0).toFixed(2)+'</td><td class="tr mono '+(s.pnl_if_win_usd>=0?'pos':'neg')+'">'+(s.pnl_if_win_usd>=0?'+':'')+'$'+Number(s.pnl_if_win_usd||0).toFixed(2)+'</td><td class="tr mono '+(s.pnl_if_loss_usd>=0?'pos':'neg')+'">'+(s.pnl_if_loss_usd>=0?'+':'')+'$'+Number(s.pnl_if_loss_usd||0).toFixed(2)+'</td></tr>';}).join('');
+    if(out)out.innerHTML='<div class="tw"><table><thead><tr><th>Hedge Option</th><th class="tr">Buy Opp</th><th class="tr">Cost</th><th class="tr">Fee</th><th class="tr">If Win</th><th class="tr">If Loss</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+  }).catch(function(e){if(st)st.textContent='Live hedge calc unavailable ('+(e&&e.message||'error')+').';});
+}
+function runEvScan(){
+  var sp=($('evSport')&&$('evSport').value)||'basketball_nba';
+  var minEv=+($('evMin')&&$('evMin').value)||1.0;
+  var st=$('evStatus'),out=$('evOut');
+  if(st)st.textContent='Scanning '+sp+' Kalshi v2 lines against devigged reference consensus…';if(out)out.innerHTML='';
+  getJ(getPx()+'/scanner/ev?sport='+encodeURIComponent(sp)+'&min_ev_pct='+encodeURIComponent(minEv),20000).then(function(d){
+    if(!d||!d.ok){if(st)st.textContent='+EV scan error: '+((d&&d.error)||'no data');return;}
+    if(st)st.innerHTML='<strong>'+esc(d.kalshi_series)+'</strong> · Scanned '+d.kalshi_events_scanned+' Kalshi events vs '+d.reference_events+' ref events · <span class="b '+(d.edges_found>0?'bg':'bc')+'">'+d.edges_found+' +EV edges</span>';
+    if(!out)return;
+    var rows=(d.edges||[]).map(function(e){var sCls=e.signal==='TAKER_PLUS_EV'?'bg':'bc';return '<tr><td><strong>'+esc(e.side_label)+'</strong><div class="mut mono" style="font-size:10px">'+esc(e.ticker)+'</div></td><td class="tr mono acc">'+e.fair_prob_cents+'¢</td><td class="tr mono">'+(e.yes_bid_cents!=null?e.yes_bid_cents+'¢':'—')+' / '+e.yes_ask_cents+'¢</td><td class="tr mono '+(e.ev_taker_roi_pct>=0?'pos':'neg')+'">'+(e.ev_taker_roi_pct>=0?'+':'')+e.ev_taker_roi_pct+'%</td><td class="tr mono '+(e.ev_maker_roi_pct>=0?'pos':'neg')+'">'+(e.ev_maker_roi_pct>=0?'+':'')+e.ev_maker_roi_pct+'%</td><td class="tr mono">$'+Number(e.quarter_kelly_taker_usd||0).toFixed(0)+' / $'+Number(e.quarter_kelly_maker_usd||0).toFixed(0)+'</td><td><span class="b '+sCls+'" style="font-size:9.5px">'+esc(e.signal)+'</span></td></tr>';}).join('');
+    out.innerHTML=(rows?'<div class="tw"><table><thead><tr><th>Kalshi Side</th><th class="tr">Fair ¢</th><th class="tr">Bid / Ask</th><th class="tr">Taker EV</th><th class="tr">Maker EV</th><th class="tr">¼-K (T/M)</th><th>Signal</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<div class="sub mut">No Kalshi lines exceeded '+minEv+'% edge right now.</div>')+'<div class="mut" style="font-size:10.5px;margin-top:4px">'+esc(d.note||'')+'</div>';
+  }).catch(function(e){if(st)st.textContent='+EV scan unavailable ('+(e&&e.message||'error')+').';});
+}
+setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;if($('hgSimBtn'))$('hgSimBtn').onclick=runHedgeSim;if($('hgBtBtn'))$('hgBtBtn').onclick=runHedgeBacktest;if($('hgCalcBtn'))$('hgCalcBtn').onclick=runLiveHedgeCalc;if($('evScanBtn'))$('evScanBtn').onclick=runEvScan;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
 }
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
 })();
