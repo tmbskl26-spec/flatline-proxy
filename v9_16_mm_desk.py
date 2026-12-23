@@ -853,3 +853,131 @@ async def mm_paper_sync() -> dict[str, Any]:
         "sent": sent,
         "errors": errors,
     }
+
+
+def _dynamic_half_spread(spread_cents: float) -> float:
+    """Clamp resting half-spread to [2.0, 6.0]c scaled at 40% of live spread."""
+    return max(2.0, min(6.0, round(float(spread_cents) * 0.4, 1)))
+
+
+def _settle_position(
+    pos: dict[str, Any],
+    *,
+    exit_yes_cents: float,
+    fee_cents: float = 0.0,
+) -> dict[str, Any]:
+    """Flatten open YES/NO inventory at exit_yes_cents (0-100) and realize P&L."""
+    ex = max(0.0, min(100.0, float(exit_yes_cents)))
+    realized_delta = 0.0
+    closed_yes = float(pos["yes_qty"])
+    closed_no = float(pos["no_qty"])
+    if closed_yes > 0.0:
+        realized_delta += (ex - float(pos["yes_avg_cents"])) * closed_yes
+    if closed_no > 0.0:
+        realized_delta += ((100.0 - ex) - float(pos["no_avg_cents"])) * closed_no
+    realized_delta = round(realized_delta, 4)
+
+    pos["realized_spread_cents"] = round(pos["realized_spread_cents"] + realized_delta, 4)
+    pos["fees_cents"] = round(pos["fees_cents"] + float(fee_cents), 4)
+    pos["yes_qty"] = 0.0
+    pos["no_qty"] = 0.0
+    pos["yes_avg_cents"] = 0.0
+    pos["no_avg_cents"] = 0.0
+    pos["last_mid_cents"] = round(ex, 2)
+
+    return {
+        "exit_yes_cents": round(ex, 2),
+        "closed_yes_qty": round(closed_yes, 4),
+        "closed_no_qty": round(closed_no, 4),
+        "realized_delta_cents": round(realized_delta, 2),
+        "fee_cents": round(float(fee_cents), 2),
+    }
+
+
+class AutoQuoteRequest(BaseModel):
+    series: str = DEFAULT_MM_SERIES
+    top_n: int = Field(3, ge=1, le=10)
+    size: float = Field(5.0, ge=1.0, le=500.0)
+    max_inventory: float = Field(25.0, ge=1.0, le=1000.0)
+
+
+class PaperCloseRequest(BaseModel):
+    ticker: str = Field(..., min_length=3, max_length=80)
+    exit_yes_cents: float | None = Field(None, ge=0.0, le=100.0)
+
+
+@router.post("/mm/paper/auto-quote")
+async def mm_paper_auto_quote(req: AutoQuoteRequest) -> dict[str, Any]:
+    """Select top SAFE Kalshi v2 single markets and post dynamic two-sided paper quotes."""
+    sel = await mm_select_candidates(
+        series=req.series,
+        min_spread=4.0,
+        max_spread=25.0,
+        min_volume=50.0,
+        min_hours=1.5,
+        top_live_check=12,
+        limit_per_series=50,
+    )
+    safe = [c for c in sel.get("candidates", []) if c.get("toxicity_status") == "SAFE"]
+    chosen = safe[:req.top_n]
+    quoted: list[dict[str, Any]] = []
+    errors: list[str] = []
+
+    for c in chosen:
+        tk = c["ticker"]
+        hs = _dynamic_half_spread(c.get("spread_cents", 5.0))
+        try:
+            res = await mm_paper_quote(PaperQuoteRequest(
+                ticker=tk,
+                size=req.size,
+                half_spread_cents=hs,
+                max_inventory=req.max_inventory,
+            ))
+            q = res["quote_entry"]["quote"]
+            quoted.append({
+                "ticker": tk,
+                "score": c.get("score"),
+                "half_spread_cents": hs,
+                "yes_bid_cents": q.get("yes_bid_cents"),
+                "no_bid_cents": q.get("no_bid_cents"),
+                "net_pair_spread_cents": q.get("net_pair_spread_cents"),
+            })
+        except Exception as e:
+            errors.append(f"{tk}: {type(e).__name__}")
+
+    return {
+        "execution_mode": "paper",
+        "safe_candidates_found": len(safe),
+        "quoted_count": len(quoted),
+        "quoted": quoted,
+        "errors": errors,
+        "desk": _build_desk_snapshot(),
+    }
+
+
+@router.post("/mm/paper/close")
+async def mm_paper_close(req: PaperCloseRequest) -> dict[str, Any]:
+    """Flatten open paper inventory at live mid (or explicit settlement price) and pull quote."""
+    tk = req.ticker.strip().upper()
+    pos = _MM_POSITIONS.get(tk)
+    if pos is None:
+        raise HTTPException(status_code=404, detail=f"No paper position found for {tk}.")
+
+    exit_px = req.exit_yes_cents
+    if exit_px is None:
+        exit_px = pos.get("last_mid_cents")
+    if exit_px is None:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+            live = await _fetch_live_book_and_flow(client, tk, depth=5, trades_limit=10)
+            exit_px = live["mid_cents"] if live["mid_cents"] is not None else 50.0
+
+    _MM_QUOTES.pop(tk, None)
+    _MM_SEEN_TRADES.pop(tk, None)
+    detail = _settle_position(pos, exit_yes_cents=float(exit_px), fee_cents=0.0)
+    return {
+        "execution_mode": "paper",
+        "ticker": tk,
+        "closed": detail,
+        "position": _position_snapshot(pos),
+        "desk": _build_desk_snapshot(),
+    }
