@@ -981,3 +981,156 @@ async def mm_paper_close(req: PaperCloseRequest) -> dict[str, Any]:
         "position": _position_snapshot(pos),
         "desk": _build_desk_snapshot(),
     }
+
+
+def _parse_poly_us_bbo(payload: dict[str, Any]) -> tuple[float | None, float | None]:
+    """Extract (yes_bid_cents, yes_ask_cents) flexibly from Polymarket US /bbo payload."""
+    root = payload.get("bbo") if isinstance(payload.get("bbo"), dict) else payload
+    if not isinstance(root, dict):
+        return None, None
+    raw_bid = root.get("bestBid") or root.get("best_bid") or root.get("bid")
+    raw_ask = root.get("bestAsk") or root.get("best_ask") or root.get("ask")
+    if isinstance(raw_bid, dict):
+        raw_bid = raw_bid.get("price") or raw_bid.get("px")
+    if isinstance(raw_ask, dict):
+        raw_ask = raw_ask.get("price") or raw_ask.get("px")
+    bid_c = _to_cents(raw_bid) if raw_bid is not None else None
+    ask_c = _to_cents(raw_ask) if raw_ask is not None else None
+    if bid_c is not None and (bid_c <= 0.0 or bid_c >= 100.0):
+        bid_c = None
+    if ask_c is not None and (ask_c <= 0.0 or ask_c >= 100.0):
+        ask_c = None
+    return bid_c, ask_c
+
+
+def _compare_dual_venue_maker(
+    *,
+    kalshi_yes_bid_cents: float | None,
+    kalshi_yes_ask_cents: float | None,
+    pm_yes_bid_cents: float | None,
+    pm_yes_ask_cents: float | None,
+    fee_multiplier: float = 1.0,
+    has_maker_fee: bool = False,
+) -> dict[str, Any]:
+    """Compare resting maker economics on Kalshi v2 vs Polymarket US ($0 maker fee)."""
+    k_spread = round(kalshi_yes_ask_cents - kalshi_yes_bid_cents, 2) if (kalshi_yes_bid_cents is not None and kalshi_yes_ask_cents is not None and kalshi_yes_ask_cents > kalshi_yes_bid_cents) else None
+    pm_spread = round(pm_yes_ask_cents - pm_yes_bid_cents, 2) if (pm_yes_bid_cents is not None and pm_yes_ask_cents is not None and pm_yes_ask_cents > pm_yes_bid_cents) else None
+
+    k_mid = round((kalshi_yes_bid_cents + kalshi_yes_ask_cents) / 2.0, 2) if k_spread is not None else None
+    pm_mid = round((pm_yes_bid_cents + pm_yes_ask_cents) / 2.0, 2) if pm_spread is not None else None
+
+    k_pair_fee = 0.0
+    if k_mid is not None:
+        p = max(0.01, min(0.99, k_mid / 100.0))
+        k_pair_fee = round(
+            (_kalshi_maker_fee_scaled(1.0, p, fee_multiplier, has_maker_fee)
+             + _kalshi_maker_fee_scaled(1.0, 1.0 - p, fee_multiplier, has_maker_fee)) * 100.0,
+            2,
+        )
+
+    k_net_spread = round(k_spread - k_pair_fee, 2) if k_spread is not None else None
+    pm_net_spread = pm_spread  # Polymarket US maker fee = 0.0c
+
+    # Cross-venue synthetic resting pair: best YES bid + best NO bid across both venues
+    best_yes_bid = None
+    best_yes_venue = None
+    if kalshi_yes_bid_cents is not None and (pm_yes_bid_cents is None or kalshi_yes_bid_cents >= pm_yes_bid_cents):
+        best_yes_bid, best_yes_venue = kalshi_yes_bid_cents, "kalshi_v2"
+    elif pm_yes_bid_cents is not None:
+        best_yes_bid, best_yes_venue = pm_yes_bid_cents, "polymarket_us"
+
+    k_no_bid = round(100.0 - kalshi_yes_ask_cents, 2) if kalshi_yes_ask_cents is not None else None
+    pm_no_bid = round(100.0 - pm_yes_ask_cents, 2) if pm_yes_ask_cents is not None else None
+    best_no_bid = None
+    best_no_venue = None
+    if pm_no_bid is not None and (k_no_bid is None or pm_no_bid >= k_no_bid):
+        best_no_bid, best_no_venue = pm_no_bid, "polymarket_us"
+    elif k_no_bid is not None:
+        best_no_bid, best_no_venue = k_no_bid, "kalshi_v2"
+
+    synthetic_cost = round(best_yes_bid + best_no_bid, 2) if (best_yes_bid is not None and best_no_bid is not None) else None
+    synthetic_gross_spread = round(100.0 - synthetic_cost, 2) if synthetic_cost is not None else None
+
+    if k_net_spread is None and pm_net_spread is None:
+        preferred = "insufficient_data"
+    elif k_net_spread is None:
+        preferred = "polymarket_us"
+    elif pm_net_spread is None:
+        preferred = "kalshi_v2"
+    else:
+        preferred = "polymarket_us" if pm_net_spread >= k_net_spread else "kalshi_v2"
+
+    return {
+        "preferred_maker_venue": preferred,
+        "kalshi_v2": {
+            "yes_bid_cents": kalshi_yes_bid_cents,
+            "yes_ask_cents": kalshi_yes_ask_cents,
+            "spread_cents": k_spread,
+            "maker_fee_cents_per_pair": k_pair_fee,
+            "net_spread_cents": k_net_spread,
+        },
+        "polymarket_us": {
+            "yes_bid_cents": pm_yes_bid_cents,
+            "yes_ask_cents": pm_yes_ask_cents,
+            "spread_cents": pm_spread,
+            "maker_fee_cents_per_pair": 0.0,
+            "net_spread_cents": pm_net_spread,
+        },
+        "synthetic_cross_venue_pair": {
+            "yes_bid_venue": best_yes_venue,
+            "yes_bid_cents": best_yes_bid,
+            "no_bid_venue": best_no_venue,
+            "no_bid_cents": best_no_bid,
+            "combined_cost_cents": synthetic_cost,
+            "gross_pair_spread_cents": synthetic_gross_spread,
+        },
+    }
+
+
+@router.get("/mm/dual-compare")
+async def mm_dual_compare(
+    kalshi_ticker: str = Query(..., min_length=3),
+    pm_slug: str = Query(..., min_length=3),
+) -> dict[str, Any]:
+    """Compare resting maker economics across Kalshi v2 and Polymarket US for one event."""
+    tk = kalshi_ticker.strip().upper()
+    slug = pm_slug.strip()
+
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+        k_task = _fetch_live_book_and_flow(client, tk, depth=5, trades_limit=20)
+        pm_task = client.get(f"https://gateway.polymarket.us/v1/markets/{slug}/bbo")
+        k_res, pm_res = await asyncio.gather(k_task, pm_task, return_exceptions=True)
+
+        if isinstance(k_res, Exception):
+            raise HTTPException(status_code=404, detail=f"Kalshi market unavailable: {tk}")
+
+        series_ticker = str(k_res["market"].get("series_ticker") or tk.split("-")[0])
+        fee_info = await _get_series_fee_info(client, series_ticker)
+
+    pm_bid, pm_ask = (None, None)
+    pm_ok = False
+    if not isinstance(pm_res, Exception) and pm_res.status_code == 200:
+        pm_ok = True
+        try:
+            pm_bid, pm_ask = _parse_poly_us_bbo(pm_res.json())
+        except Exception:
+            pm_bid, pm_ask = (None, None)
+
+    cmp_out = _compare_dual_venue_maker(
+        kalshi_yes_bid_cents=k_res["yes_bid_cents"],
+        kalshi_yes_ask_cents=k_res["yes_ask_cents"],
+        pm_yes_bid_cents=pm_bid,
+        pm_yes_ask_cents=pm_ask,
+        fee_multiplier=float(fee_info.get("fee_multiplier") or 1.0),
+        has_maker_fee=bool(fee_info.get("has_maker_fee")),
+    )
+    return {
+        "as_of_ts": int(time.time()),
+        "execution_mode": "paper",
+        "kalshi_ticker": tk,
+        "pm_slug": slug,
+        "pm_bbo_ok": pm_ok,
+        "kalshi_toxicity_status": k_res["toxicity_status"],
+        "kalshi_ofi": k_res["ofi"],
+        **cmp_out,
+    }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v9.18.1 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v9.19 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -205,11 +205,12 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="panel">
 <div class="btw">
 <div><h3>v9.16 Paper Market-Maker Desk</h3><div class="mut">Play the house: two-sided maker selection, inventory skew, live-print fill simulation &amp; toxicity auto-pause (<span class="mono">PAPER ONLY · GET /mm/select</span> · <span class="mono">POST /mm/paper/quote</span> · <span class="mono">/tick</span> · <span class="mono">/state</span>)</div></div>
-<div class="row"><button class="btn bp bsm" id="mmSelBtn" type="button">Rank Makers</button><button class="btn btg bsm" id="mmAutoBtn" type="button">Auto-Quote Top 3</button><button class="btn bsm" id="mmQuoteBtn" type="button">Quote Ticker</button><button class="btn bsm" id="mmTickBtn" type="button">Tick Fills</button><button class="btn bsm" id="mmAutoTickBtn" type="button">Auto-Tick: OFF</button><button class="btn bsm" id="mmStateBtn" type="button">Desk State</button><button class="btn bsm" id="mmSyncBtn" type="button">Sync Sheet</button><button class="btn bsm" id="mmResetBtn" type="button">Reset</button></div>
+<div class="row"><button class="btn bp bsm" id="mmSelBtn" type="button">Rank Makers</button><button class="btn btg bsm" id="mmAutoBtn" type="button">Auto-Quote Top 3</button><button class="btn bsm" id="mmQuoteBtn" type="button">Quote Ticker</button><button class="btn bsm" id="mmTickBtn" type="button">Tick Fills</button><button class="btn bsm" id="mmAutoTickBtn" type="button">Auto-Tick: OFF</button><button class="btn bsm" id="mmStateBtn" type="button">Desk State</button><button class="btn bsm" id="mmDualBtn" type="button">Compare PM US</button><button class="btn bsm" id="mmSyncBtn" type="button">Sync Sheet</button><button class="btn bsm" id="mmResetBtn" type="button">Reset</button></div>
 </div>
 <div class="fg" style="margin-top:8px">
 <div class="f"><label>Series to Rank</label><input id="mmSer" value="KXBTCD,KXETHD,KXSOLD,KXNBAGAME,KXNHLGAME" placeholder="KXBTCD,KXETHD,..."></div>
 <div class="f"><label>Quote Kalshi Ticker</label><input id="mmTk" placeholder="Click Rank Makers or enter ticker"></div>
+<div class="f"><label>PM US Slug (for Dual Compare)</label><input id="mmPmSlug" placeholder="e.g. aec-nba-orl-atl-2026-12-19"></div>
 <div class="f"><label>Size / Half-Spread ¢</label><input id="mmSz" value="5" placeholder="5" style="width:60px;display:inline-block"> <input id="mmHs" value="3" placeholder="3" style="width:60px;display:inline-block"></div>
 </div>
 <div class="mut mono" id="mmStatus" style="margin-top:6px">Paper mode only: ranks Kalshi v2 single markets by 5 safety gates (4–25¢ spread, 15–85¢ mid, vol &ge;50, &ge;1.5h to close, live OFI/ATS toxicity) and simulates two-sided spread capture.</div>
@@ -2117,6 +2118,23 @@ function toggleMmAutoTick(){
   _mmTickTimer=setInterval(runMmTick,30000);
   if(btn)btn.textContent='Auto-Tick: ON (30s)';
 }
+function runMmDualCompare(){
+  var px=(typeof getPx==='function'?getPx():'');if(!px)return;
+  var tk=(($('mmTk')&&$('mmTk').value)||'').trim().toUpperCase();
+  var slug=(($('mmPmSlug')&&$('mmPmSlug').value)||'').trim();
+  var st=$('mmStatus'),out=$('mmOut');
+  if(!tk||!slug){if(st)st.textContent='Enter both a Kalshi ticker and a PM US slug to compare.';return;}
+  if(st)st.textContent='Comparing maker economics: '+tk+' vs '+slug+'...';
+  getJ(px+'/mm/dual-compare?kalshi_ticker='+encodeURIComponent(tk)+'&pm_slug='+encodeURIComponent(slug),12000).then(function(d){
+    var k=d.kalshi_v2||{},pm=d.polymarket_us||{},sy=d.synthetic_cross_venue_pair||{};
+    if(st)st.textContent='Preferred Maker: '+(d.preferred_maker_venue||'—')+' · Kalshi tox: '+(d.kalshi_toxicity_status||'—')+' · Synthetic cost: '+(sy.combined_cost_cents!=null?sy.combined_cost_cents+'¢':'—');
+    if(!out)return;
+    out.innerHTML='<div class="tw"><table><thead><tr><th>Venue</th><th class="tr">YES Bid/Ask</th><th class="tr">Spread</th><th class="tr">Maker Fee/Pair</th><th class="tr">Net Spread</th></tr></thead><tbody>'+
+      '<tr><td>Kalshi v2</td><td class="tr mono">'+esc(k.yes_bid_cents!=null?k.yes_bid_cents:'—')+'¢ / '+esc(k.yes_ask_cents!=null?k.yes_ask_cents:'—')+'¢</td><td class="tr mono">'+esc(k.spread_cents!=null?k.spread_cents+'¢':'—')+'</td><td class="tr mono">'+esc(k.maker_fee_cents_per_pair)+'¢</td><td class="tr mono">'+esc(k.net_spread_cents!=null?k.net_spread_cents+'¢':'—')+'</td></tr>'+
+      '<tr><td>Polymarket US</td><td class="tr mono">'+esc(pm.yes_bid_cents!=null?pm.yes_bid_cents:'—')+'¢ / '+esc(pm.yes_ask_cents!=null?pm.yes_ask_cents:'—')+'¢</td><td class="tr mono">'+esc(pm.spread_cents!=null?pm.spread_cents+'¢':'—')+'</td><td class="tr mono pos">0¢</td><td class="tr mono">'+esc(pm.net_spread_cents!=null?pm.net_spread_cents+'¢':'—')+'</td></tr>'+
+      '</tbody></table></div><div class="mut mono" style="margin-top:6px">Synthetic cross-venue pair: YES '+esc(sy.yes_bid_cents!=null?sy.yes_bid_cents+'¢ ('+sy.yes_bid_venue+')':'—')+' + NO '+esc(sy.no_bid_cents!=null?sy.no_bid_cents+'¢ ('+sy.no_bid_venue+')':'—')+' · Gross spread: '+esc(sy.gross_pair_spread_cents!=null?sy.gross_pair_spread_cents+'¢':'—')+'</div>';
+  }).catch(function(e){if(st)st.textContent='Dual compare failed: '+(e&&e.message||e);});
+}
 function runMmSync(){
   var px=(typeof getPx==='function'?getPx():'');if(!px)return;
   var st=$('mmStatus');if(st)st.textContent='Syncing paired maker round-trips to Google Sheet...';
@@ -2198,7 +2216,7 @@ function runBestVenueRouter(){
     out.innerHTML=html;
   }).catch(function(e){if(st)st.textContent='Router unavailable ('+(e&&e.message||'error')+').';});
 }
-setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;if($('hgSimBtn'))$('hgSimBtn').onclick=runHedgeSim;if($('hgBtBtn'))$('hgBtBtn').onclick=runHedgeBacktest;if($('hgCalcBtn'))$('hgCalcBtn').onclick=runLiveHedgeCalc;if($('hgTkBtn'))$('hgTkBtn').onclick=runTickerHedgeCalc;if($('opClvBtn'))$('opClvBtn').onclick=runClvSnapshot;if($('opClvSyncBtn'))$('opClvSyncBtn').onclick=syncClvToSheet;if($('scanExtBtn'))$('scanExtBtn').onclick=scanExtArbs;if($('evScanBtn'))$('evScanBtn').onclick=runEvScan;if($('evAllBtn'))$('evAllBtn').onclick=runEvAllScan;if($('crEvScanBtn'))$('crEvScanBtn').onclick=runCryptoEvScan;if($('feCheckBtn'))$('feCheckBtn').onclick=runFeeCheck;if($('lsScanBtn'))$('lsScanBtn').onclick=runLongshotFade;if($('rtBtn'))$('rtBtn').onclick=runBestVenueRouter;if($('ldBtn'))$('ldBtn').onclick=runLadderArb;if($('flBtn'))$('flBtn').onclick=runFlowMonitor;if($('cfBtn'))$('cfBtn').onclick=runCalibratedFade;if($('mmSelBtn'))$('mmSelBtn').onclick=runMmSelect;if($('mmAutoBtn'))$('mmAutoBtn').onclick=runMmAutoQuote;if($('mmAutoTickBtn'))$('mmAutoTickBtn').onclick=toggleMmAutoTick;if($('mmQuoteBtn'))$('mmQuoteBtn').onclick=runMmQuote;if($('mmTickBtn'))$('mmTickBtn').onclick=runMmTick;if($('mmStateBtn'))$('mmStateBtn').onclick=runMmState;if($('mmSyncBtn'))$('mmSyncBtn').onclick=runMmSync;if($('mmResetBtn'))$('mmResetBtn').onclick=runMmReset;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
+setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;if($('hgSimBtn'))$('hgSimBtn').onclick=runHedgeSim;if($('hgBtBtn'))$('hgBtBtn').onclick=runHedgeBacktest;if($('hgCalcBtn'))$('hgCalcBtn').onclick=runLiveHedgeCalc;if($('hgTkBtn'))$('hgTkBtn').onclick=runTickerHedgeCalc;if($('opClvBtn'))$('opClvBtn').onclick=runClvSnapshot;if($('opClvSyncBtn'))$('opClvSyncBtn').onclick=syncClvToSheet;if($('scanExtBtn'))$('scanExtBtn').onclick=scanExtArbs;if($('evScanBtn'))$('evScanBtn').onclick=runEvScan;if($('evAllBtn'))$('evAllBtn').onclick=runEvAllScan;if($('crEvScanBtn'))$('crEvScanBtn').onclick=runCryptoEvScan;if($('feCheckBtn'))$('feCheckBtn').onclick=runFeeCheck;if($('lsScanBtn'))$('lsScanBtn').onclick=runLongshotFade;if($('rtBtn'))$('rtBtn').onclick=runBestVenueRouter;if($('ldBtn'))$('ldBtn').onclick=runLadderArb;if($('flBtn'))$('flBtn').onclick=runFlowMonitor;if($('cfBtn'))$('cfBtn').onclick=runCalibratedFade;if($('mmSelBtn'))$('mmSelBtn').onclick=runMmSelect;if($('mmAutoBtn'))$('mmAutoBtn').onclick=runMmAutoQuote;if($('mmAutoTickBtn'))$('mmAutoTickBtn').onclick=toggleMmAutoTick;if($('mmQuoteBtn'))$('mmQuoteBtn').onclick=runMmQuote;if($('mmTickBtn'))$('mmTickBtn').onclick=runMmTick;if($('mmStateBtn'))$('mmStateBtn').onclick=runMmState;if($('mmDualBtn'))$('mmDualBtn').onclick=runMmDualCompare;if($('mmSyncBtn'))$('mmSyncBtn').onclick=runMmSync;if($('mmResetBtn'))$('mmResetBtn').onclick=runMmReset;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
 }
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
 })();
