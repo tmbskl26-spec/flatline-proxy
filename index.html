@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v9.10 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v9.11 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -169,7 +169,7 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="panel">
 <div class="btw">
 <div><h3>v9.4 Reference Consensus +EV Scanner</h3><div class="mut">Fee-adjusted Kalshi v2 taker &amp; maker edges vs. devigged fair probability (<span class="mono">GET /scanner/ev</span> · Paper Mode Only)</div></div>
-<div class="row"><select class="inp" id="evSport" style="width:auto;padding:4px 8px;font-size:12px"><option value="basketball_nba">NBA</option><option value="icehockey_nhl">NHL</option><option value="americanfootball_nfl">NFL</option><option value="basketball_ncaab">CBB</option><option value="americanfootball_ncaaf">CFB</option></select><input class="inp" id="evMin" type="number" step="0.5" value="1.0" style="width:68px;padding:4px 6px;font-size:12px" title="Min EV %"><button class="btn bp bsm" id="evScanBtn" type="button">Scan +EV</button></div>
+<div class="row"><select class="inp" id="evSport" style="width:auto;padding:4px 8px;font-size:12px"><option value="basketball_nba">NBA</option><option value="icehockey_nhl">NHL</option><option value="americanfootball_nfl">NFL</option><option value="basketball_ncaab">CBB</option><option value="americanfootball_ncaaf">CFB</option></select><input class="inp" id="evMin" type="number" step="0.5" value="1.0" style="width:68px;padding:4px 6px;font-size:12px" title="Min EV %"><button class="btn bp bsm" id="evScanBtn" type="button">Scan +EV</button><button class="btn bsm" id="evAllBtn" type="button">Sweep All Sports</button></div>
 </div>
 <div class="mut mono" id="evStatus" style="margin-top:6px">Click Scan +EV to compare live Kalshi v2 prices against devigged consensus fair values (1/4-Kelly capped at $50).</div>
 <div id="evOut" style="margin-top:8px"></div>
@@ -319,6 +319,14 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 </div>
 <div class="mut mono" id="crRadStatus" style="margin-top:6px">Click Refresh Radar to load spot cushions &amp; volume tiers.</div>
 <div class="tw" style="margin-top:8px"><table><thead><tr><th>Ticker / Asset</th><th class="tr">Spot / Strike</th><th class="tr">Cushion</th><th class="tr">Bid / Ask</th><th class="tr">Vol</th><th>Tier / Guard</th></tr></thead><tbody id="crRadTbl"></tbody></table></div>
+</div>
+<div class="panel">
+<div class="btw">
+<div><h3>v9.11 Crypto +EV Pricer</h3><div class="mut">Driftless lognormal <span class="mono">N(d2)</span> fair value across Kalshi v2 crypto dailies (<span class="mono">GET /scanner/crypto-ev</span> · Paper Mode Only)</div></div>
+<div class="row"><select class="inp" id="crEvSym" style="width:auto;padding:4px 8px;font-size:12px"><option value="ALL">ALL (6 Coins)</option><option value="BTC,ETH,SOL">BTC,ETH,SOL</option><option value="BTC">BTC</option><option value="ETH">ETH</option><option value="SOL">SOL</option><option value="XRP">XRP</option><option value="DOGE">DOGE</option><option value="BNB">BNB</option></select><input class="inp" id="crEvMin" type="number" step="0.5" value="1.0" style="width:64px;padding:4px 6px;font-size:12px" title="Min EV %"><input class="inp" id="crEvHrs" type="number" step="0.25" value="0.5" min="0.05" max="72" style="width:64px;padding:4px 6px;font-size:12px" title="Min Hours to Expiry"><button class="btn bp bsm" id="crEvScanBtn" type="button">Scan Crypto +EV</button></div>
+</div>
+<div class="mut mono" id="crEvStatus" style="margin-top:6px">Select a coin or basket (ALL / BTC,ETH,SOL) and click Scan Crypto +EV to compare live Kalshi threshold binaries with per-series fees.</div>
+<div id="crEvOut" style="margin-top:8px"></div>
 </div>
 <div class="panel">
 <div class="btw">
@@ -1873,6 +1881,35 @@ function runEvScan(){
     out.innerHTML=(rows?'<div class="tw"><table><thead><tr><th>Kalshi Side</th><th class="tr">Fair ¢</th><th class="tr">Bid / Ask</th><th class="tr">Taker EV</th><th class="tr">Maker EV</th><th class="tr">¼-K (T/M)</th><th>Signal</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<div class="sub mut">No Kalshi lines exceeded '+minEv+'% edge right now.</div>')+'<div class="mut" style="font-size:10.5px;margin-top:4px">'+esc(d.note||'')+'</div>';
   }).catch(function(e){if(st)st.textContent='+EV scan unavailable ('+(e&&e.message||'error')+').';});
 }
+function runEvAllScan(){
+  var minEv=+($('evMin')&&$('evMin').value)||1.0;
+  var st=$('evStatus'),out=$('evOut');
+  if(st)st.textContent='Sweeping NBA, NHL, NFL, EPL & La Liga Kalshi v2 lines…';if(out)out.innerHTML='';
+  var spLbl={basketball_nba:'NBA',icehockey_nhl:'NHL',americanfootball_nfl:'NFL',basketball_ncaab:'CBB',americanfootball_ncaaf:'CFB',soccer_epl:'EPL',soccer_spain_la_liga:'La Liga'};
+  getJ(getPx()+'/scanner/ev-all?min_ev_pct='+encodeURIComponent(minEv),28000).then(function(d){
+    if(!d||!d.ok){if(st)st.textContent='All-sports sweep error: '+((d&&d.error)||'no data');return;}
+    var sc=d.sports_scanned||{},parts=Object.keys(sc).map(function(k){return (spLbl[k]||k)+': '+(sc[k].matched_events||0);}).join(' · ');
+    if(st)st.innerHTML='<strong>ALL SPORTS</strong> · '+esc(parts)+' · <span class="b '+(d.total_edges>0?'bg':'bc')+'">'+d.total_edges+' +EV edges</span>';
+    if(!out)return;
+    var rows=(d.edges||[]).map(function(e){var sCls=e.signal==='TAKER_PLUS_EV'?'bg':'bc';var spTag='<span class="b bc" style="font-size:9px;margin-right:4px">'+esc(spLbl[e.sport]||e.sport||'—')+'</span>';var fBadge=e.has_maker_fee?'<span class="b ba" style="font-size:9px;margin-left:4px" title="'+esc(e.fee_type||'maker_fee')+'">M-FEE</span>':(e.fee_type?'<span class="b bg" style="font-size:9px;margin-left:4px" title="'+esc(e.fee_type)+'">0% M</span>':'');return '<tr><td>'+spTag+'<strong>'+esc(e.side_label)+'</strong>'+fBadge+'<div class="mut mono" style="font-size:10px">'+esc(e.ticker)+'</div></td><td class="tr mono acc">'+e.fair_prob_cents+'¢</td><td class="tr mono">'+(e.yes_bid_cents!=null?e.yes_bid_cents+'¢':'—')+' / '+e.yes_ask_cents+'¢</td><td class="tr mono '+(e.ev_taker_roi_pct>=0?'pos':'neg')+'">'+(e.ev_taker_roi_pct>=0?'+':'')+e.ev_taker_roi_pct+'%</td><td class="tr mono '+(e.ev_maker_roi_pct>=0?'pos':'neg')+'">'+(e.ev_maker_roi_pct>=0?'+':'')+e.ev_maker_roi_pct+'%</td><td class="tr mono">$'+Number(e.quarter_kelly_taker_usd||0).toFixed(0)+' / $'+Number(e.quarter_kelly_maker_usd||0).toFixed(0)+'</td><td><span class="b '+sCls+'" style="font-size:9.5px">'+esc(e.signal)+'</span></td></tr>';}).join('');
+    out.innerHTML=(rows?'<div class="tw"><table><thead><tr><th>Sport / Kalshi Side</th><th class="tr">Fair ¢</th><th class="tr">Bid / Ask</th><th class="tr">Taker EV</th><th class="tr">Maker EV</th><th class="tr">¼-K (T/M)</th><th>Signal</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<div class="sub mut">No cross-sport lines exceeded '+minEv+'% edge right now.</div>')+'<div class="mut" style="font-size:10.5px;margin-top:4px">'+esc(d.note||'')+'</div>';
+  }).catch(function(e){if(st)st.textContent='All-sports sweep unavailable ('+(e&&e.message||'error')+').';});
+}
+function runCryptoEvScan(){
+  var sym=($('crEvSym')&&$('crEvSym').value)||'ALL';
+  var minEv=+($('crEvMin')&&$('crEvMin').value)||1.0;
+  var minHrs=+($('crEvHrs')&&$('crEvHrs').value)||0.5;
+  var st=$('crEvStatus'),out=$('crEvOut');
+  if(st)st.textContent='Pricing '+sym+' Kalshi v2 threshold binaries with driftless lognormal N(d2)…';if(out)out.innerHTML='';
+  getJ(getPx()+'/scanner/crypto-ev?symbol='+encodeURIComponent(sym)+'&min_ev_pct='+encodeURIComponent(minEv)+'&min_hours='+encodeURIComponent(minHrs),25000).then(function(d){
+    if(!d||!d.ok){if(st)st.textContent='Crypto +EV error: '+((d&&d.error)||'no data');return;}
+    var bs=d.by_symbol||{},spots=Object.keys(bs).map(function(k){return k+' '+fp(bs[k].spot_usd||0)+' ('+(bs[k].edges||0)+')';}).join(' · ');
+    if(st)st.innerHTML='<strong>'+esc(d.mode||sym)+'</strong> · '+esc(d.spot_source||'spot')+' · '+esc(spots)+' · <span class="b '+(d.edges_found>0?'bg':'bc')+'">'+d.edges_found+' +EV edges</span>';
+    if(!out)return;
+    var rows=(d.edges||[]).map(function(e){var sCls=e.signal==='TAKER_PLUS_EV'?'bg':'bc';var fBadge=e.has_maker_fee?'<span class="b ba" style="font-size:9px;margin-left:4px" title="'+esc(e.fee_type||'maker_fee')+'">M-FEE</span>':(e.fee_type?'<span class="b bg" style="font-size:9px;margin-left:4px" title="'+esc(e.fee_type)+'">0% M</span>':'');return '<tr><td><strong>'+esc(e.symbol)+'</strong> <span class="b bc" style="font-size:9px">'+esc(e.series)+'</span>'+fBadge+'<div class="mut mono" style="font-size:10px">'+esc(e.ticker)+'</div></td><td class="tr mono">'+fp(e.spot_usd||0)+'<div class="mut">Strike '+fp(e.strike||0)+'</div></td><td class="tr mono">'+e.hours_to_expiry+'h</td><td class="tr mono acc">'+e.fair_prob_cents+'¢</td><td class="tr mono">'+e.yes_bid_cents+'¢ / '+e.yes_ask_cents+'¢</td><td class="tr mono '+(e.ev_taker_roi_pct>=0?'pos':'neg')+'">'+(e.ev_taker_roi_pct>=0?'+':'')+e.ev_taker_roi_pct+'%</td><td class="tr mono '+(e.ev_maker_roi_pct>=0?'pos':'neg')+'">'+(e.ev_maker_roi_pct>=0?'+':'')+e.ev_maker_roi_pct+'%</td><td class="tr mono">$'+Number(e.quarter_kelly_maker_usd||0).toFixed(0)+'</td><td><span class="b '+sCls+'" style="font-size:9.5px">'+esc(e.signal)+'</span></td></tr>';}).join('');
+    out.innerHTML=(rows?'<div class="tw"><table><thead><tr><th>Asset / Series</th><th class="tr">Spot / Strike</th><th class="tr">Hrs</th><th class="tr">Fair ¢</th><th class="tr">Bid / Ask</th><th class="tr">Taker EV</th><th class="tr">Maker EV</th><th class="tr">¼-K (M)</th><th>Signal</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<div class="sub mut">No crypto threshold binaries exceeded '+minEv+'% edge right now.</div>')+'<div class="mut" style="font-size:10.5px;margin-top:4px">'+esc(d.note||'')+'</div>';
+  }).catch(function(e){if(st)st.textContent='Crypto +EV unavailable ('+(e&&e.message||'error')+').';});
+}
 function runFeeCheck(){
   var tk=($('feTk')&&$('feTk').value||'').trim().toUpperCase();
   var px=Math.max(1,Math.min(99,+($('fePx')&&$('fePx').value)||47));
@@ -1928,7 +1965,7 @@ function runBestVenueRouter(){
     out.innerHTML=html;
   }).catch(function(e){if(st)st.textContent='Router unavailable ('+(e&&e.message||'error')+').';});
 }
-setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;if($('hgSimBtn'))$('hgSimBtn').onclick=runHedgeSim;if($('hgBtBtn'))$('hgBtBtn').onclick=runHedgeBacktest;if($('hgCalcBtn'))$('hgCalcBtn').onclick=runLiveHedgeCalc;if($('evScanBtn'))$('evScanBtn').onclick=runEvScan;if($('feCheckBtn'))$('feCheckBtn').onclick=runFeeCheck;if($('lsScanBtn'))$('lsScanBtn').onclick=runLongshotFade;if($('rtBtn'))$('rtBtn').onclick=runBestVenueRouter;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
+setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;if($('hgSimBtn'))$('hgSimBtn').onclick=runHedgeSim;if($('hgBtBtn'))$('hgBtBtn').onclick=runHedgeBacktest;if($('hgCalcBtn'))$('hgCalcBtn').onclick=runLiveHedgeCalc;if($('evScanBtn'))$('evScanBtn').onclick=runEvScan;if($('evAllBtn'))$('evAllBtn').onclick=runEvAllScan;if($('crEvScanBtn'))$('crEvScanBtn').onclick=runCryptoEvScan;if($('feCheckBtn'))$('feCheckBtn').onclick=runFeeCheck;if($('lsScanBtn'))$('lsScanBtn').onclick=runLongshotFade;if($('rtBtn'))$('rtBtn').onclick=runBestVenueRouter;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
 }
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
 })();

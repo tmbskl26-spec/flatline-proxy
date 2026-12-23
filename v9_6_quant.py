@@ -490,9 +490,38 @@ def _parse_strike(ticker: str) -> float | None:
         return None
 
 
+def _parse_crypto_symbols(raw: str) -> tuple[list[str], list[str]]:
+    """Parse ALL, a single symbol, or comma-separated symbols into (valid_deduped, invalid)."""
+    text = (raw or "").strip().upper()
+    if not text:
+        return [], ["(empty)"]
+    if text == "ALL":
+        return list(_CRYPTO_MAP.keys()), []
+    valid: list[str] = []
+    invalid: list[str] = []
+    seen: set[str] = set()
+    for part in text.split(","):
+        tok = part.strip()
+        if not tok:
+            continue
+        if tok == "ALL":
+            for k in _CRYPTO_MAP:
+                if k not in seen:
+                    seen.add(k)
+                    valid.append(k)
+        elif tok in _CRYPTO_MAP:
+            if tok not in seen:
+                seen.add(tok)
+                valid.append(tok)
+        else:
+            if tok not in invalid:
+                invalid.append(tok)
+    return valid, invalid
+
+
 @router.get("/scanner/crypto-ev")
 async def scan_crypto_ev(
-    symbol: str = Query("ALL", description="ALL or BTC, ETH, SOL, XRP, DOGE, BNB"),
+    symbol: str = Query("ALL", description="ALL, single symbol, or comma-separated BTC,ETH,SOL,XRP,DOGE,BNB"),
     vol_annual: float | None = Query(None, ge=0.10, le=1.80, description="Override annualized volatility for all symbols"),
     min_hours: float = Query(0.5, ge=0.05, le=72.0, description="Skip ultra-short expiries under this many hours"),
     min_ev_pct: float = Query(1.0, ge=-5.0, le=50.0),
@@ -501,12 +530,14 @@ async def scan_crypto_ev(
 ) -> dict[str, Any]:
     """Price active Kalshi crypto threshold binaries (BTC/ETH/SOL/XRP/DOGE/BNB) using driftless lognormal N(d2)."""
     sym_u = symbol.strip().upper()
-    if sym_u == "ALL":
-        symbols = list(_CRYPTO_MAP.keys())
-    elif sym_u in _CRYPTO_MAP:
-        symbols = [sym_u]
-    else:
-        return {"ok": False, "error": f"Unsupported symbol '{sym_u}'. Use ALL or {', '.join(_CRYPTO_MAP.keys())}.", "edges": []}
+    symbols, invalid_syms = _parse_crypto_symbols(symbol)
+    if invalid_syms or not symbols:
+        bad_str = ", ".join(invalid_syms) if invalid_syms else sym_u
+        return {
+            "ok": False,
+            "error": f"Unsupported symbol(s): {bad_str}. Use ALL or comma-separated {', '.join(_CRYPTO_MAP.keys())}.",
+            "edges": [],
+        }
 
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
         spot_task = _fetch_all_crypto_spots(client, symbols)
