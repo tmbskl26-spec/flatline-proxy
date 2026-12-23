@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v9.14 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v9.15 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -188,6 +188,19 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 </div>
 <div class="mut mono" id="v910Status" style="margin-top:6px">Enter a Kalshi ticker + optional PM US ask ¢ to inspect exact maker/taker fees, fade overpriced longshots, or compare Kalshi vs. Polymarket US fill cost.</div>
 <div id="v910Out" style="margin-top:8px"></div>
+</div>
+<div class="panel">
+<div class="btw">
+<div><h3>v9.15 Quant Research Pack</h3><div class="mut">Single-venue strike-ladder arb, live OFI/ATS flow &amp; domain×horizon recalibration (<span class="mono">GET /scanner/ladder-arb</span> · <span class="mono">/flow/kalshi/{ticker}</span> · <span class="mono">/scanner/calibrated-fade</span>)</div></div>
+<div class="row"><button class="btn bp bsm" id="ldBtn" type="button">Ladder Arb</button><button class="btn bsm" id="flBtn" type="button">OFI/ATS Flow</button><button class="btn btg bsm" id="cfBtn" type="button">Calibrated Fade</button></div>
+</div>
+<div class="fg" style="margin-top:8px">
+<div class="f"><label>Ladder Symbols</label><input id="ldSym" value="BTC,ETH,SOL" placeholder="BTC,ETH,SOL,XRP,DOGE,BNB"></div>
+<div class="f"><label>Flow Kalshi Ticker</label><input id="flTk" placeholder="e.g. KXBTCD-26DEC2217-T90000"></div>
+<div class="f"><label>Calibration Series</label><input id="cfSer" value="KXBTCD,KXETHD" placeholder="KXBTCD,KXETHD"></div>
+</div>
+<div class="mut mono" id="v915Status" style="margin-top:6px">Run a single-venue monotonic strike-ladder scan, inspect live OFI/microprice/ATS &amp; mechanical flow, or check empirical logistic recalibration (min vol 250).</div>
+<div id="v915Out" style="margin-top:8px"></div>
 </div>
 <div class="panel">
 <div class="btw">
@@ -481,6 +494,7 @@ var DEF_PX='https://flatline-proxy.calmstone-6d76d6b8.westus2.azurecontainerapps
 var META={sports:['Sports','NBA · NFL · CBB · CFB · NHL · Soccer · Tennis'],crypto:['Crypto','9-coin spot · dip levels · 5m–30m events'],stocks:['Stocks','Long-term basket · dip zones · compounding'],ledger:['Ledger & Health','EdgeForce 2026 · paper tests · proxy health']};
 var SPORTS=['All Sports','NBA','NFL','CBB','CFB','NHL','Soccer','Tennis'],spF='All Sports',spS='All',spLim=20,spOpen={},crTf='All';
 var SPOT=[['BTC','Bitcoin',46239],['ETH','Ethereum',1544.30],['SOL','Solana',58.91],['XRP','XRP',0.779416],['DOGE','Dogecoin',0.048703],['SUI','Sui',0.598531],['AVAX','Avalanche',6.12],['LINK','Chainlink',7.95],['ADA','Cardano',0.132711]];
+var SPOT_CHG={};
 var STOCKS=[['VOO','Vanguard S&P 500','Index ETF',658.66,-.35,'Core ETF','—','—',578.46,718.47,'10+ yrs'],['QQQM','Invesco NASDAQ 100','Index ETF',273.05,-.65,'Growth ETF','—','—',228.75,314.12,'7–10+ yrs'],['MSFT','Microsoft','Tech',440.93,.39,'$3.26T','22.9','0.89%',349.20,559.15,'5–10+ yrs'],['NVDA','NVIDIA','Semis',135.56,-1.60,'$3.31T','14.8','0.73%',118.25,243.37,'5–10 yrs'],['GOOGL','Alphabet A','Tech',277.80,-.76,'$3.42T','14.6','0.31%',259.00,408.61,'5–10 yrs'],['AMZN','Amazon','Tech',258.95,-.19,'$2.81T','21.0','—',196.00,287.20,'5–10 yrs'],['BRK.B','Berkshire B','Financials',568.04,.16,'$1.20T','15.8','—',464.01,596.92,'10+ yrs'],['AVGO','Broadcom','Semis',381.91,-1.84,'$1.86T','41.8','0.74%',278.00,495.00,'5–10 yrs'],['COST','Costco','Consumer',1024.60,.48,'$452.5B','46.5','0.58%',846.80,1123.67,'10+ yrs'],['LLY','Eli Lilly','Healthcare',1319.20,-.51,'$1.25T','43.0','0.60%',850.51,1475.25,'5–10 yrs']];
 var BASE_LG=[{d:'2026-12-08',v:'NBA',p:'LAL/MEM Over 224.5',ea:.524,sp:0,fe:0,cl:.545,st:22,pl:20,s:'Win'},{d:'2026-12-09',v:'NFL',p:'BUF -3.5 Single',ea:.519,sp:0,fe:0,cl:.538,st:21.6,pl:20,s:'Win'},{d:'2026-12-10',v:'Kalshi',p:'BTC > Target (NO)',ea:.54,sp:.01,fe:.32,cl:.52,st:20,pl:-20,s:'Loss'},{d:'2026-12-12',v:'Arb',p:'Poly US / Kalshi',ea:.48,sp:.01,fe:.44,cl:.51,st:25,pl:3.12,s:'Win'},{d:'2026-12-14',v:'NHL',p:'EDM ML Single',ea:.556,sp:0,fe:0,cl:.575,st:20,pl:16,s:'Win'},{d:'2026-12-16',v:'CBB',p:'DUKE -4.5 Single',ea:.528,sp:0,fe:0,cl:.542,st:19.52,pl:-12.56,s:'Loss'}];
 var spMode='Games',prTier='All',propStat='All',PROP_ROWS=[],PROP_NOTE='',ARB_BOARD=[],INV_DATA=null,INJ_MAP={},SHARP_ODDS=[];
@@ -897,7 +911,7 @@ $('hOut').innerHTML='<div class="btw"><span>Orig Gross Payout</span><strong clas
 }
 function rCr(){
 var pct=Math.min(60,Math.max(1,+$('dipPct').value||15));$('dTh').textContent='-'+pct+'% Custom';
-$('crTbl').innerHTML=SPOT.map(function(c){return '<tr><td><strong>'+c[0]+'</strong> <span class="mut">'+c[1]+'</span></td><td class="tr mono"><strong>'+fp(c[2])+'</strong></td><td class="tr mono">'+fp(c[2]*.95)+'</td><td class="tr mono acc">'+fp(c[2]*.9)+'</td><td class="tr mono pos">'+fp(c[2]*.8)+'</td><td class="tr mono warn">'+fp(c[2]*(1-pct/100))+'</td></tr>';}).join('');
+$('crTbl').innerHTML=SPOT.map(function(c){var ch=SPOT_CHG[c[0]],cb=(ch!=null&&isFinite(+ch))?' <span class="mono '+(+ch>=0?'pos':'neg')+'" style="font-size:10px">'+(+ch>=0?'+':'')+(+ch).toFixed(2)+'%</span>':'';return '<tr><td><strong>'+c[0]+'</strong> <span class="mut">'+c[1]+'</span></td><td class="tr mono"><strong>'+fp(c[2])+'</strong>'+cb+'</td><td class="tr mono">'+fp(c[2]*.95)+'</td><td class="tr mono acc">'+fp(c[2]*.9)+'</td><td class="tr mono pos">'+fp(c[2]*.8)+'</td><td class="tr mono warn">'+fp(c[2]*(1-pct/100))+'</td></tr>';}).join('');
 $('crTfPills').innerHTML=['All','5m','10m','15m','30m','Hourly'].map(function(t){return '<button class="pill g'+(crTf==t?' on':'')+'" data-tf="'+t+'">'+t+'</button>';}).join('');
 $('crTfPills').querySelectorAll('button').forEach(function(b){b.onclick=function(){crTf=b.dataset.tf;rCr();};});
 var rows=CR_EV.filter(function(r){return crTf=='All'||r[1]==crTf;});
@@ -1071,7 +1085,7 @@ if(b.dataset.obk&&b.dataset.obk.indexOf('kalshi.com')>=0)openU(b.dataset.obk);
 function refLive(){
 var px=getPx();
 getJ(px+'/health',8000).then(function(h){$('pxBadge').textContent='Proxy: LIVE';$('pxBadge').className='b bg';$('pxStat').textContent='HTTP 200'+(h.version?' · '+h.version:'')+' · mode='+(h.execution_mode||'paper')+' · demo='+(h.kalshi_use_demo||'true');}).catch(function(e){$('pxBadge').textContent='Proxy: Snapshot';$('pxBadge').className='b ba';$('pxStat').textContent='Offline ('+e.message+') — showing snapshot';});
-getJ(px+'/crypto/spot',8000).then(function(d){var p=d.prices_usd||{},m={BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',XRP:'XRP',DOGE:'Dogecoin',SUI:'Sui',AVAX:'Avalanche',LINK:'Chainlink',ADA:'Cardano'},n=[];Object.keys(m).forEach(function(k){if(p[k]!=null)n.push([k,m[k],+p[k]]);});if(n.length){var prevBtc=SPOT[0]?SPOT[0][2]:n[0][2];SPOT=n;rCr();var cs=$('cCoin');if(cs)cs.innerHTML='';cCrProj();if(n[0]&&prevBtc&&n[0][2]!==prevBtc)logCrSp({w:'15m',c:n[0][0],d:prevBtc,s:n[0][2],o:n[0][2]>=prevBtc?'Hit Target':'Open',t:nowHm()});}}).catch(function(){});
+getJ(px+'/crypto/spot',8000).then(function(d){var p=d.prices_usd||{},m={BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',XRP:'XRP',DOGE:'Dogecoin',SUI:'Sui',AVAX:'Avalanche',LINK:'Chainlink',ADA:'Cardano'},n=[];SPOT_CHG=d.change_24h_pct||{};Object.keys(m).forEach(function(k){if(p[k]!=null)n.push([k,m[k],+p[k]]);});if(n.length){var prevBtc=SPOT[0]?SPOT[0][2]:n[0][2];SPOT=n;rCr();var cs=$('cCoin');if(cs)cs.innerHTML='';cCrProj();if(n[0]&&prevBtc&&n[0][2]!==prevBtc)logCrSp({w:'15m',c:n[0][0],d:prevBtc,s:n[0][2],o:n[0][2]>=prevBtc?'Hit Target':'Open',t:nowHm()});}}).catch(function(){});
 }
 function go(t){
 document.querySelectorAll('.tab').forEach(function(el){el.classList.toggle('on',el.id=='tab-'+t);});
@@ -2023,6 +2037,53 @@ function runLongshotFade(){
     out.innerHTML=(rows?'<div class="tw"><table><thead><tr><th>Market</th><th>Play</th><th class="tr">Maker / Ask</th><th class="tr">Max Yield</th><th class="tr">Spd</th><th class="tr">Vol</th><th>Fee Type</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<div class="sub mut">No longshot-fade candidates matched current filters.</div>')+'<div class="mut" style="font-size:10.5px;margin-top:4px">'+esc(d.note||'')+'</div>';
   }).catch(function(e){if(st)st.textContent='Longshot fade unavailable ('+(e&&e.message||'error')+').';});
 }
+function runLadderArb(){
+  var px=(typeof getPx==='function'?getPx():'');if(!px){var a=$('v915Status');if(a)a.textContent='Proxy URL not set.';return;}
+  var sym=(($('ldSym')&&$('ldSym').value)||'BTC,ETH,SOL').trim().toUpperCase();
+  var st=$('v915Status'),out=$('v915Out');if(st)st.textContent='Scanning Kalshi strike ladders ('+sym+')...';
+  getJ(px+'/scanner/ladder-arb?symbols='+encodeURIComponent(sym)+'&max_cost_cents=102',15000).then(function(d){
+    var opps=d.opportunities||[];
+    if(st)st.textContent='Ladder Arb: '+opps.length+' pair(s) <= 102¢ · strict taker: '+(d.strict_taker_arb_count||0)+' · strict maker: '+(d.strict_maker_arb_count||0);
+    if(!out)return;
+    if(!opps.length){out.innerHTML='<div class="mut mono">No strike-ladder inversions <= 102¢ right now across '+esc(sym)+'.</div>';return;}
+    out.innerHTML='<div class="tw"><table><thead><tr><th>YES (K1)</th><th>NO (K2)</th><th class="tr">Cost</th><th class="tr">Net Tkr</th><th class="tr">Net Mkr</th><th class="tr">Mid Jkp</th></tr></thead><tbody>'+
+      opps.slice(0,20).map(function(o){return '<tr><td class="mono">'+esc(o.buy_yes_ticker||'')+' ('+esc(o.yes_ask_cents)+'¢)</td><td class="mono">'+esc(o.buy_no_ticker||'')+' ('+esc(o.no_ask_cents)+'¢)</td><td class="tr mono">'+esc(o.total_cost_cents)+'¢</td><td class="tr mono '+(o.net_taker_cents>0?'pos':'neg')+'">'+(o.net_taker_cents>0?'+':'')+esc(o.net_taker_cents)+'¢</td><td class="tr mono '+(o.net_maker_cents>0?'pos':'neg')+'">'+(o.net_maker_cents>0?'+':'')+esc(o.net_maker_cents)+'¢</td><td class="tr mono acc">+'+esc(o.middle_jackpot_cents)+'¢</td></tr>';}).join('')+
+      '</tbody></table></div>';
+  }).catch(function(e){if(st)st.textContent='Ladder scan failed: '+(e&&e.message||e);});
+}
+function runFlowMonitor(){
+  var px=(typeof getPx==='function'?getPx():'');if(!px){var a=$('v915Status');if(a)a.textContent='Proxy URL not set.';return;}
+  var tk=(($('flTk')&&$('flTk').value)||'').trim().toUpperCase();
+  var st=$('v915Status'),out=$('v915Out');
+  if(!tk){if(st)st.textContent='Enter a Kalshi market ticker first.';return;}
+  if(st)st.textContent='Loading OFI, microprice & ATS flow for '+tk+'...';
+  getJ(px+'/flow/kalshi/'+encodeURIComponent(tk)+'?depth=10&trades_limit=60',12000).then(function(d){
+    var b=d.book||{},f=d.flow||{};
+    if(st)st.textContent=tk+' · OFI '+b.ofi+' ('+b.ofi_lean+') · ATS '+f.ats_ratio+'x (z='+f.ats_z_score+') · mechanical='+(f.mechanical_flow_flag?'YES':'no');
+    if(!out)return;
+    out.innerHTML='<div class="tw"><table><thead><tr><th>Metric</th><th class="tr">Book</th><th>Flow Metric</th><th class="tr">Prints</th></tr></thead><tbody>'+
+      '<tr><td>YES Bid / Ask</td><td class="tr mono">'+esc(b.yes_bid_cents!=null?b.yes_bid_cents+'¢':'—')+' / '+esc(b.yes_ask_cents!=null?b.yes_ask_cents+'¢':'—')+'</td><td>Trade Count / Vol</td><td class="tr mono">'+esc(f.trade_count||0)+' / '+esc(f.total_volume||0)+'</td></tr>'+
+      '<tr><td>Mid / Microprice</td><td class="tr mono">'+esc(b.mid_cents!=null?b.mid_cents+'¢':'—')+' / '+esc(b.microprice_cents!=null?b.microprice_cents+'¢':'—')+'</td><td>Median / Max Size</td><td class="tr mono">'+esc(f.median_size||0)+' / '+esc(f.max_size||0)+'</td></tr>'+
+      '<tr><td>Spread</td><td class="tr mono">'+esc(b.spread_cents!=null?b.spread_cents+'¢':'—')+'</td><td>Large Prints (&ge;2.5x)</td><td class="tr mono">'+esc(f.large_print_count||0)+'</td></tr>'+
+      '<tr><td>YES / NO Depth</td><td class="tr mono">'+esc(b.yes_depth_total||0)+' / '+esc(b.no_depth_total||0)+'</td><td>YES Taker Vol %</td><td class="tr mono">'+esc(f.yes_taker_vol_pct!=null?f.yes_taker_vol_pct+'%':'0%')+'</td></tr>'+
+      '<tr><td>OFI Lean</td><td class="tr mono '+(b.ofi>=0.15?'pos':b.ofi<=-0.15?'neg':'mut')+'">'+esc(b.ofi_lean||'BALANCED')+' ('+esc(b.ofi||0)+')</td><td>Modal Size Share</td><td class="tr mono '+(f.mechanical_flow_flag?'warn':'')+'">'+esc(f.modal_size!=null?f.modal_size:'—')+' ('+((+f.modal_size_share||0)*100).toFixed(1)+'%)</td></tr>'+
+      '</tbody></table></div>';
+  }).catch(function(e){if(st)st.textContent='Flow check failed: '+(e&&e.message||e);});
+}
+function runCalibratedFade(){
+  var px=(typeof getPx==='function'?getPx():'');if(!px){var a=$('v915Status');if(a)a.textContent='Proxy URL not set.';return;}
+  var ser=(($('cfSer')&&$('cfSer').value)||'KXBTCD,KXETHD').trim().toUpperCase();
+  var st=$('v915Status'),out=$('v915Out');if(st)st.textContent='Scanning calibrated fade ('+ser+')...';
+  getJ(px+'/scanner/calibrated-fade?series='+encodeURIComponent(ser)+'&min_volume=250&min_edge_pp=1.5',15000).then(function(d){
+    var opps=d.opportunities||[];
+    if(st)st.textContent='Calibrated Fade ('+(d.source||'arXiv:2602.19520')+'): '+opps.length+' candidate(s) · skipped low-vol: '+(d.skipped_low_volume||0);
+    if(!out)return;
+    if(!opps.length){out.innerHTML='<div class="mut mono">No calibrated edges >= 1.5pp with volume >= 250 across '+esc(ser)+'.</div>';return;}
+    out.innerHTML='<div class="tw"><table><thead><tr><th>Ticker</th><th>Horizon</th><th class="tr">b</th><th class="tr">Mid / Cal</th><th class="tr">Side</th><th class="tr">Net Mkr</th></tr></thead><tbody>'+
+      opps.slice(0,20).map(function(o){return '<tr><td class="mono">'+esc(o.ticker||'')+'</td><td class="mono">'+esc(o.horizon_bucket||'')+'</td><td class="tr mono">'+esc(o.slope_b)+'</td><td class="tr mono">'+esc(o.mid_cents)+'¢ / '+esc(o.calibrated_cents)+'¢</td><td class="tr mono '+(o.recommended_side==='YES'?'pos':'warn')+'">'+esc(o.recommended_side)+'</td><td class="tr mono '+(o.net_maker_edge_pp>0?'pos':'neg')+'">'+(o.net_maker_edge_pp>0?'+':'')+esc(o.net_maker_edge_pp)+'pp</td></tr>';}).join('')+
+      '</tbody></table></div>';
+  }).catch(function(e){if(st)st.textContent='Calibrated fade failed: '+(e&&e.message||e);});
+}
 function runBestVenueRouter(){
   var tk=($('feTk')&&$('feTk').value||'').trim().toUpperCase();
   var qty=Math.max(1,Math.min(5000,+($('feQty')&&$('feQty').value)||100));
@@ -2046,7 +2107,7 @@ function runBestVenueRouter(){
     out.innerHTML=html;
   }).catch(function(e){if(st)st.textContent='Router unavailable ('+(e&&e.message||'error')+').';});
 }
-setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;if($('hgSimBtn'))$('hgSimBtn').onclick=runHedgeSim;if($('hgBtBtn'))$('hgBtBtn').onclick=runHedgeBacktest;if($('hgCalcBtn'))$('hgCalcBtn').onclick=runLiveHedgeCalc;if($('hgTkBtn'))$('hgTkBtn').onclick=runTickerHedgeCalc;if($('opClvBtn'))$('opClvBtn').onclick=runClvSnapshot;if($('opClvSyncBtn'))$('opClvSyncBtn').onclick=syncClvToSheet;if($('scanExtBtn'))$('scanExtBtn').onclick=scanExtArbs;if($('evScanBtn'))$('evScanBtn').onclick=runEvScan;if($('evAllBtn'))$('evAllBtn').onclick=runEvAllScan;if($('crEvScanBtn'))$('crEvScanBtn').onclick=runCryptoEvScan;if($('feCheckBtn'))$('feCheckBtn').onclick=runFeeCheck;if($('lsScanBtn'))$('lsScanBtn').onclick=runLongshotFade;if($('rtBtn'))$('rtBtn').onclick=runBestVenueRouter;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
+setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;if($('hgSimBtn'))$('hgSimBtn').onclick=runHedgeSim;if($('hgBtBtn'))$('hgBtBtn').onclick=runHedgeBacktest;if($('hgCalcBtn'))$('hgCalcBtn').onclick=runLiveHedgeCalc;if($('hgTkBtn'))$('hgTkBtn').onclick=runTickerHedgeCalc;if($('opClvBtn'))$('opClvBtn').onclick=runClvSnapshot;if($('opClvSyncBtn'))$('opClvSyncBtn').onclick=syncClvToSheet;if($('scanExtBtn'))$('scanExtBtn').onclick=scanExtArbs;if($('evScanBtn'))$('evScanBtn').onclick=runEvScan;if($('evAllBtn'))$('evAllBtn').onclick=runEvAllScan;if($('crEvScanBtn'))$('crEvScanBtn').onclick=runCryptoEvScan;if($('feCheckBtn'))$('feCheckBtn').onclick=runFeeCheck;if($('lsScanBtn'))$('lsScanBtn').onclick=runLongshotFade;if($('rtBtn'))$('rtBtn').onclick=runBestVenueRouter;if($('ldBtn'))$('ldBtn').onclick=runLadderArb;if($('flBtn'))$('flBtn').onclick=runFlowMonitor;if($('cfBtn'))$('cfBtn').onclick=runCalibratedFade;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
 }
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
 })();

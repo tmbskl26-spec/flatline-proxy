@@ -134,6 +134,7 @@ from game_dip_sim_v9_3 import router as v9_3_router
 from hedge_ev_v9_4 import router as v9_4_router
 from v9_6_quant import router as v9_6_router
 from v9_9_edges import router as v9_9_router
+from v9_15_research import router as v9_15_router
 app.include_router(upgrades_router)
 app.include_router(v8_5_router)
 app.include_router(v8_6_router)
@@ -147,3 +148,4 @@ app.include_router(v9_3_router)
 app.include_router(v9_4_router)
 app.include_router(v9_6_router)
 app.include_router(v9_9_router)
+app.include_router(v9_15_router)
