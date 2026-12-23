@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v9.18 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v9.18.1 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -2080,7 +2080,7 @@ function runMmSelect(){
     if(!out)return;
     if(!cs.length){out.innerHTML='<div class="mut mono">No markets passed all 5 maker safety gates right now.</div>';return;}
     out.innerHTML='<div class="tw"><table><thead><tr><th>Ticker</th><th class="tr">Score</th><th class="tr">Spread</th><th class="tr">Vol</th><th class="tr">Tox</th><th>Suggested Quote</th></tr></thead><tbody>'+
-      cs.slice(0,15).map(function(c){var sq=c.suggested_quote||{};return '<tr><td class="mono"><a href="#" onclick="var i=$('mmTk');if(i)i.value=''+esc(c.ticker)+'';return false;">'+esc(c.ticker)+'</a></td><td class="tr mono acc">'+esc(c.score)+'</td><td class="tr mono">'+esc(c.spread_cents)+'¢</td><td class="tr mono">'+esc(c.volume)+'</td><td class="mono '+(c.toxicity_status==='PAUSE'?'neg':c.toxicity_status==='WIDEN'?'warn':'pos')+'">'+esc(c.toxicity_status||'UNCHECKED')+'</td><td class="mono">'+(sq.yes_bid_cents!=null?(esc(sq.yes_bid_cents)+'¢Y / '+esc(sq.no_bid_cents)+'¢N ('+esc(sq.net_pair_spread_cents)+'¢ net)'):'—')+'</td></tr>';}).join('')+
+      cs.slice(0,15).map(function(c){var sq=c.suggested_quote||{};return '<tr><td class="mono"><a href="#" data-tk="'+esc(c.ticker)+'" onclick="var i=document.getElementById(String.fromCharCode(109,109,84,107));if(i)i.value=this.getAttribute(String.fromCharCode(100,97,116,97,45,116,107));return false;">'+esc(c.ticker)+'</a></td><td class="tr mono acc">'+esc(c.score)+'</td><td class="tr mono">'+esc(c.spread_cents)+'¢</td><td class="tr mono">'+esc(c.volume)+'</td><td class="mono '+(c.toxicity_status==='PAUSE'?'neg':c.toxicity_status==='WIDEN'?'warn':'pos')+'">'+esc(c.toxicity_status||'UNCHECKED')+'</td><td class="mono">'+(sq.yes_bid_cents!=null?(esc(sq.yes_bid_cents)+'¢Y / '+esc(sq.no_bid_cents)+'¢N ('+esc(sq.net_pair_spread_cents)+'¢ net)'):'—')+'</td></tr>';}).join('')+
       '</tbody></table></div>';
   }).catch(function(e){if(st)st.textContent='MM select failed: '+(e&&e.message||e);});
 }

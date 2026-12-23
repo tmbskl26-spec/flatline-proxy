@@ -47,7 +47,7 @@ def _best_cents(raw: Any) -> float | None:
     return best
 
 
-FLATLINE_VERSION = "v9.18"
+FLATLINE_VERSION = "v9.18.1"
 
 @router.get("/ops/status")
 async def ops_status() -> dict[str, Any]:
