@@ -1,0 +1,781 @@
+"""FlatLine Pro v9.16 — Paper Market-Maker Desk (Kalshi v2, paper mode only).
+
+Implements a research-grounded two-sided market-making workflow:
+1. GET /mm/select
+   Ranks open Kalshi v2 single binary markets using 5 hard safety gates
+   (spread 4-25c, price 15-85c, volume >= 50, >= 1.5h to close, live OFI/ATS
+   toxicity check) and a 0-100 Maker Attractiveness Score.
+2. POST /mm/paper/quote
+   Opens or refreshes a strictly paper two-sided quote (YES bid + NO bid)
+   anchored to microprice with Avellaneda-Stoikov inventory skew and exact
+   per-series Kalshi maker fee math.
+3. POST /mm/paper/tick
+   Checks live Kalshi orderbook + recent trade prints, simulates realistic
+   maker fills (deduplicated by trade_id), pairs YES+NO round-trips to lock in
+   realized spread capture, tracks adverse-selection drift (mid - fill_price),
+   and auto-widens or pauses quoting when live OFI/ATS flow turns toxic.
+4. GET /mm/paper/state
+   Returns full paper desk KPIs, active quotes, open inventory, and recent fills.
+5. POST /mm/paper/reset
+   Clears all paper desk state or removes a single ticker.
+"""
+from __future__ import annotations
+
+import asyncio
+import math
+import time
+from collections import deque
+from typing import Any
+
+import httpx
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from hedge_ev_v9_4 import (
+    HEADERS,
+    HTTP_TIMEOUT,
+    KALSHI_BASE,
+    _get_series_fee_info,
+    _kalshi_maker_fee_scaled,
+    _parse_iso_ts,
+    _to_cents,
+)
+from v9_15_research import _compute_ats_metrics, _extract_yes_no_asks_cents, _parse_ob_levels
+
+router = APIRouter(tags=["flatline-v9-16-mm-desk"])
+
+DEFAULT_MM_SERIES = "KXBTCD,KXETHD,KXSOLD,KXNBAGAME,KXNHLGAME"
+MAX_ACTIVE_MARKETS = 100
+MAX_FILL_HISTORY = 1000
+MAX_SEEN_TRADES_PER_MARKET = 500
+
+# Strictly in-memory paper-only state (zero real orders ever sent)
+_MM_QUOTES: dict[str, dict[str, Any]] = {}
+_MM_POSITIONS: dict[str, dict[str, Any]] = {}
+_MM_FILLS: deque[dict[str, Any]] = deque(maxlen=MAX_FILL_HISTORY)
+_MM_SEEN_TRADES: dict[str, deque[str]] = {}
+
+
+class PaperQuoteRequest(BaseModel):
+    ticker: str = Field(..., min_length=3, max_length=80)
+    size: float = Field(5.0, ge=1.0, le=500.0)
+    half_spread_cents: float = Field(3.0, ge=1.0, le=15.0)
+    max_inventory: float = Field(25.0, ge=1.0, le=1000.0)
+    skew_per_contract_cents: float = Field(0.25, ge=0.0, le=5.0)
+
+
+class PaperResetRequest(BaseModel):
+    ticker: str | None = None
+
+
+def _classify_toxicity(ofi: float, ats_ratio: float, mechanical_flag: bool) -> str:
+    """Classify live order-flow toxicity for maker quoting safety."""
+    abs_ofi = abs(float(ofi or 0.0))
+    ats = float(ats_ratio or 0.0)
+    if abs_ofi >= 0.45 or ats >= 5.0:
+        return "PAUSE"
+    if abs_ofi >= 0.25 or ats >= 3.0 or bool(mechanical_flag):
+        return "WIDEN"
+    return "SAFE"
+
+
+def _score_mm_candidate(
+    *,
+    yes_bid_cents: float | None,
+    yes_ask_cents: float | None,
+    volume: float,
+    hours_to_close: float | None,
+    maker_fee_cents: float = 0.0,
+    ofi: float | None = None,
+    ats_ratio: float | None = None,
+    mechanical_flag: bool = False,
+    min_spread: float = 4.0,
+    max_spread: float = 25.0,
+    min_volume: float = 50.0,
+    min_mid: float = 15.0,
+    max_mid: float = 85.0,
+    min_hours: float = 1.5,
+) -> dict[str, Any]:
+    """Apply 5 hard maker safety gates and compute a 0-100 attractiveness score."""
+    if yes_bid_cents is None or yes_ask_cents is None:
+        return {"eligible": False, "reject_reason": "missing_two_sided_book", "score": 0.0}
+    if yes_bid_cents <= 0.0 or yes_ask_cents >= 100.0 or yes_ask_cents <= yes_bid_cents:
+        return {"eligible": False, "reject_reason": "invalid_book", "score": 0.0}
+
+    spread = round(yes_ask_cents - yes_bid_cents, 2)
+    mid = round((yes_ask_cents + yes_bid_cents) / 2.0, 2)
+
+    if spread < min_spread:
+        return {"eligible": False, "reject_reason": f"spread_too_tight<{min_spread}c", "score": 0.0, "spread_cents": spread, "mid_cents": mid}
+    if spread > max_spread:
+        return {"eligible": False, "reject_reason": f"spread_too_wide>{max_spread}c", "score": 0.0, "spread_cents": spread, "mid_cents": mid}
+    if mid < min_mid or mid > max_mid:
+        return {"eligible": False, "reject_reason": "extreme_price_tail", "score": 0.0, "spread_cents": spread, "mid_cents": mid}
+    if volume < min_volume:
+        return {"eligible": False, "reject_reason": f"low_volume<{min_volume}", "score": 0.0, "spread_cents": spread, "mid_cents": mid}
+    if hours_to_close is not None and hours_to_close < min_hours:
+        return {"eligible": False, "reject_reason": f"too_close_to_expiry<{min_hours}h", "score": 0.0, "spread_cents": spread, "mid_cents": mid}
+
+    # 1. Spread capture score (0-30): peaks at 8-12c spread
+    if spread <= 10.0:
+        spread_pts = 15.0 + ((spread - min_spread) / max(1.0, 10.0 - min_spread)) * 15.0
+    else:
+        spread_pts = max(8.0, 30.0 - ((spread - 10.0) / max(1.0, max_spread - 10.0)) * 22.0)
+
+    # 2. Liquidity score (0-25): log-scaled volume
+    liq_pts = min(25.0, max(0.0, (math.log10(max(1.0, volume)) - 1.5) * 10.5))
+
+    # 3. Fee efficiency score (0-15): 0c maker fee earns full 15 pts
+    fee_pts = max(0.0, 15.0 - maker_fee_cents * 4.0)
+
+    # 4. Toxicity / book balance score (0-20)
+    if ofi is not None and ats_ratio is not None:
+        tox_status = _classify_toxicity(ofi, ats_ratio, mechanical_flag)
+        abs_ofi = abs(float(ofi))
+        tox_pts = max(0.0, 20.0 - abs_ofi * 22.0 - max(0.0, float(ats_ratio) - 2.0) * 2.5 - (4.0 if mechanical_flag else 0.0))
+    else:
+        tox_status = "UNCHECKED"
+        tox_pts = 12.0
+
+    # 5. Center-of-book & horizon score (0-10)
+    dist_center = abs(mid - 50.0) / 35.0
+    center_pts = max(0.0, 6.0 * (1.0 - min(1.0, dist_center)))
+    if hours_to_close is None:
+        horizon_pts = 2.0
+    elif 3.0 <= hours_to_close <= 72.0:
+        horizon_pts = 4.0
+    elif hours_to_close < 3.0:
+        horizon_pts = 2.0
+    else:
+        horizon_pts = 2.5
+
+    total = round(min(100.0, max(0.0, spread_pts + liq_pts + fee_pts + tox_pts + center_pts + horizon_pts)), 1)
+
+    return {
+        "eligible": True,
+        "reject_reason": None,
+        "score": total,
+        "spread_cents": spread,
+        "mid_cents": mid,
+        "toxicity_status": tox_status,
+        "score_breakdown": {
+            "spread_pts": round(spread_pts, 1),
+            "liquidity_pts": round(liq_pts, 1),
+            "fee_pts": round(fee_pts, 1),
+            "toxicity_pts": round(tox_pts, 1),
+            "center_horizon_pts": round(center_pts + horizon_pts, 1),
+        },
+    }
+
+
+def _compute_mm_quotes(
+    *,
+    anchor_cents: float,
+    net_yes_inventory: float,
+    half_spread_cents: float = 3.0,
+    skew_per_contract_cents: float = 0.25,
+    max_inventory: float = 25.0,
+    toxicity_status: str = "SAFE",
+    fee_multiplier: float = 1.0,
+    has_maker_fee: bool = False,
+) -> dict[str, Any]:
+    """Compute inventory-skewed two-sided resting quotes (YES bid + NO bid)."""
+    eff_half = float(half_spread_cents)
+    paused = toxicity_status == "PAUSE"
+    if toxicity_status == "WIDEN":
+        eff_half += 2.0
+
+    # Inventory skew (positive inventory => lower reservation price to sell YES / buy NO)
+    raw_skew = float(net_yes_inventory) * float(skew_per_contract_cents)
+    max_skew = max(2.0, eff_half * 1.5)
+    skew = max(-max_skew, min(max_skew, raw_skew))
+    reservation = max(2.0, min(98.0, float(anchor_cents) - skew))
+
+    yes_bid = math.floor(max(1.0, min(98.0, reservation - eff_half)))
+    yes_ask = math.ceil(max(2.0, min(99.0, reservation + eff_half)))
+    if yes_ask <= yes_bid:
+        if yes_bid > 1:
+            yes_bid -= 1
+        else:
+            yes_ask = min(99, yes_bid + 1)
+
+    no_bid = 100 - yes_ask
+    paired_cost = yes_bid + no_bid
+    gross_pair_spread = 100 - paired_cost
+    pair_fee_cents = round(
+        (_kalshi_maker_fee_scaled(1.0, yes_bid / 100.0, fee_multiplier, has_maker_fee)
+         + _kalshi_maker_fee_scaled(1.0, no_bid / 100.0, fee_multiplier, has_maker_fee)) * 100.0,
+        2,
+    )
+    net_pair_spread = round(gross_pair_spread - pair_fee_cents, 2)
+
+    quote_yes_enabled = (not paused) and (net_yes_inventory < max_inventory)
+    quote_no_enabled = (not paused) and (net_yes_inventory > -max_inventory)
+
+    return {
+        "status": "PAUSED_TOXIC" if paused else ("WIDENED" if toxicity_status == "WIDEN" else "QUOTING"),
+        "anchor_cents": round(float(anchor_cents), 2),
+        "reservation_cents": round(reservation, 2),
+        "inventory_skew_cents": round(skew, 2),
+        "effective_half_spread_cents": round(eff_half, 2),
+        "yes_bid_cents": int(yes_bid),
+        "yes_ask_cents": int(yes_ask),
+        "no_bid_cents": int(no_bid),
+        "paired_cost_cents": int(paired_cost),
+        "gross_pair_spread_cents": int(gross_pair_spread),
+        "maker_fee_cents_per_pair": pair_fee_cents,
+        "net_pair_spread_cents": net_pair_spread,
+        "quote_yes_enabled": quote_yes_enabled,
+        "quote_no_enabled": quote_no_enabled,
+    }
+
+
+def _empty_position(ticker: str) -> dict[str, Any]:
+    return {
+        "ticker": ticker,
+        "yes_qty": 0.0,
+        "no_qty": 0.0,
+        "yes_avg_cents": 0.0,
+        "no_avg_cents": 0.0,
+        "paired_qty": 0.0,
+        "realized_spread_cents": 0.0,
+        "fees_cents": 0.0,
+        "fill_count": 0,
+        "last_mid_cents": None,
+        "adverse_drift_sum_cents": 0.0,
+    }
+
+
+def _apply_paper_fill(
+    pos: dict[str, Any],
+    *,
+    side: str,
+    price_cents: float,
+    qty: float,
+    fee_cents: float,
+    mid_at_fill_cents: float | None,
+) -> dict[str, Any]:
+    """Apply a simulated maker fill and immediately pair YES+NO into realized spread capture."""
+    s = side.upper()
+    q = max(0.0, float(qty))
+    px = max(1.0, min(99.0, float(price_cents)))
+    if q <= 0.0:
+        return {"paired_now": 0.0, "realized_now_cents": 0.0, "adverse_drift_cents": 0.0}
+
+    if s == "YES":
+        total_cost = pos["yes_qty"] * pos["yes_avg_cents"] + q * px
+        pos["yes_qty"] = round(pos["yes_qty"] + q, 4)
+        pos["yes_avg_cents"] = round(total_cost / pos["yes_qty"], 4) if pos["yes_qty"] > 0 else 0.0
+    else:
+        total_cost = pos["no_qty"] * pos["no_avg_cents"] + q * px
+        pos["no_qty"] = round(pos["no_qty"] + q, 4)
+        pos["no_avg_cents"] = round(total_cost / pos["no_qty"], 4) if pos["no_qty"] > 0 else 0.0
+
+    pos["fees_cents"] = round(pos["fees_cents"] + float(fee_cents), 4)
+    pos["fill_count"] += 1
+
+    # Pair matching YES + NO contracts to lock in spread capture ($1.00 payout - combined avg cost)
+    paired_now = min(pos["yes_qty"], pos["no_qty"])
+    realized_now_cents = 0.0
+    if paired_now > 0.0:
+        gross_spread_per_ctr = 100.0 - (pos["yes_avg_cents"] + pos["no_avg_cents"])
+        realized_now_cents = round(gross_spread_per_ctr * paired_now, 4)
+        pos["realized_spread_cents"] = round(pos["realized_spread_cents"] + realized_now_cents, 4)
+        pos["paired_qty"] = round(pos["paired_qty"] + paired_now, 4)
+        pos["yes_qty"] = round(pos["yes_qty"] - paired_now, 4)
+        pos["no_qty"] = round(pos["no_qty"] - paired_now, 4)
+        if pos["yes_qty"] <= 1e-6:
+            pos["yes_qty"] = 0.0
+            pos["yes_avg_cents"] = 0.0
+        if pos["no_qty"] <= 1e-6:
+            pos["no_qty"] = 0.0
+            pos["no_avg_cents"] = 0.0
+
+    # Positive drift = market moved in our favor after fill; negative = adverse selection
+    drift = 0.0
+    if mid_at_fill_cents is not None:
+        if s == "YES":
+            drift = round(float(mid_at_fill_cents) - px, 2)
+        else:
+            drift = round((100.0 - float(mid_at_fill_cents)) - px, 2)
+        pos["adverse_drift_sum_cents"] = round(pos["adverse_drift_sum_cents"] + drift, 2)
+
+    return {
+        "paired_now": round(paired_now, 4),
+        "realized_now_cents": round(realized_now_cents, 2),
+        "adverse_drift_cents": drift,
+    }
+
+
+def _position_snapshot(pos: dict[str, Any]) -> dict[str, Any]:
+    """Compute mark-to-market unrealized and net P&L for a paper MM position."""
+    last_mid = pos.get("last_mid_cents")
+    net_yes = round(pos["yes_qty"] - pos["no_qty"], 4)
+    unrealized_cents = 0.0
+    if last_mid is not None:
+        if pos["yes_qty"] > 0:
+            unrealized_cents += (float(last_mid) - pos["yes_avg_cents"]) * pos["yes_qty"]
+        if pos["no_qty"] > 0:
+            unrealized_cents += ((100.0 - float(last_mid)) - pos["no_avg_cents"]) * pos["no_qty"]
+    unrealized_cents = round(unrealized_cents, 2)
+    net_cents = round(pos["realized_spread_cents"] + unrealized_cents - pos["fees_cents"], 2)
+    avg_drift = round(pos["adverse_drift_sum_cents"] / pos["fill_count"], 2) if pos["fill_count"] > 0 else 0.0
+
+    return {
+        **pos,
+        "net_yes_inventory": net_yes,
+        "unrealized_mtm_cents": unrealized_cents,
+        "net_pnl_cents": net_cents,
+        "net_pnl_usd": round(net_cents / 100.0, 4),
+        "realized_spread_usd": round(pos["realized_spread_cents"] / 100.0, 4),
+        "fees_usd": round(pos["fees_cents"] / 100.0, 4),
+        "avg_adverse_drift_cents": avg_drift,
+    }
+
+
+async def _fetch_live_book_and_flow(client: httpx.AsyncClient, ticker: str, depth: int = 10, trades_limit: int = 40) -> dict[str, Any]:
+    mkt_task = client.get(f"{KALSHI_BASE}/markets/{ticker}")
+    ob_task = client.get(f"{KALSHI_BASE}/markets/{ticker}/orderbook", params={"depth": depth})
+    tr_task = client.get(f"{KALSHI_BASE}/markets/trades", params={"ticker": ticker, "limit": trades_limit})
+    mkt_r, ob_r, tr_r = await asyncio.gather(mkt_task, ob_task, tr_task, return_exceptions=True)
+
+    if isinstance(mkt_r, Exception) or mkt_r.status_code >= 400:
+        raise HTTPException(status_code=404, detail=f"Kalshi market not found: {ticker}")
+
+    mkt = mkt_r.json().get("market", {})
+    ob_payload = ob_r.json() if (not isinstance(ob_r, Exception) and ob_r.status_code == 200) else {}
+    tr_payload = tr_r.json() if (not isinstance(tr_r, Exception) and tr_r.status_code == 200) else {}
+
+    ob_root = ob_payload.get("orderbook_fp") or ob_payload.get("orderbook") or {}
+    yes_levels = _parse_ob_levels(ob_root.get("yes_dollars") or ob_root.get("yes"))
+    no_levels = _parse_ob_levels(ob_root.get("no_dollars") or ob_root.get("no"))
+
+    yes_bid_top = yes_levels[0][0] if yes_levels else _to_cents(mkt.get("yes_bid_dollars") if mkt.get("yes_bid_dollars") is not None else mkt.get("yes_bid"))
+    yes_bid_qty = yes_levels[0][1] if yes_levels else 0.0
+    no_bid_top = no_levels[0][0] if no_levels else None
+    no_bid_qty = no_levels[0][1] if no_levels else 0.0
+    yes_ask_top = round(100.0 - no_bid_top, 2) if no_bid_top is not None else _extract_yes_no_asks_cents(mkt)[0]
+
+    mid_cents: float | None = None
+    if yes_bid_top is not None and yes_ask_top is not None and yes_ask_top > yes_bid_top:
+        mid_cents = round((yes_bid_top + yes_ask_top) / 2.0, 2)
+
+    microprice_cents = mid_cents
+    if yes_bid_top is not None and yes_ask_top is not None and (yes_bid_qty + no_bid_qty) > 0.0:
+        microprice_cents = round(
+            (yes_bid_top * no_bid_qty + yes_ask_top * yes_bid_qty) / (yes_bid_qty + no_bid_qty),
+            2,
+        )
+
+    yes_depth = sum(q for _, q in yes_levels)
+    no_depth = sum(q for _, q in no_levels)
+    total_depth = yes_depth + no_depth
+    ofi = round((yes_depth - no_depth) / total_depth, 4) if total_depth > 0.0 else 0.0
+
+    trades = tr_payload.get("trades", [])
+    ats = _compute_ats_metrics(trades)
+    tox = _classify_toxicity(ofi, ats["ats_ratio"], ats["mechanical_flow_flag"])
+
+    return {
+        "market": mkt,
+        "yes_bid_cents": yes_bid_top,
+        "yes_ask_cents": yes_ask_top,
+        "mid_cents": mid_cents,
+        "microprice_cents": microprice_cents,
+        "ofi": ofi,
+        "ats": ats,
+        "toxicity_status": tox,
+        "trades": trades,
+    }
+
+
+@router.get("/mm/select")
+async def mm_select_candidates(
+    series: str = Query(DEFAULT_MM_SERIES, description="Comma-separated Kalshi series tickers"),
+    min_spread: float = Query(4.0, ge=2.0, le=20.0),
+    max_spread: float = Query(25.0, ge=5.0, le=45.0),
+    min_volume: float = Query(50.0, ge=0.0),
+    min_hours: float = Query(1.5, ge=0.0, le=48.0),
+    top_live_check: int = Query(12, ge=0, le=25, description="Live OFI/ATS toxicity checks on top N"),
+    limit_per_series: int = Query(50, ge=10, le=150),
+) -> dict[str, Any]:
+    """Select and rank the best Kalshi v2 single markets for two-sided maker paper trading."""
+    series_list = [s.strip().upper() for s in series.split(",") if s.strip()]
+    if not series_list:
+        raise HTTPException(status_code=400, detail="At least one series ticker is required.")
+
+    now_ts = int(time.time())
+    reject_counts: dict[str, int] = {}
+    prelim: list[dict[str, Any]] = []
+
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+        async def _fetch_series(ser: str) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
+            fee_info = await _get_series_fee_info(client, ser)
+            try:
+                r = await client.get(
+                    f"{KALSHI_BASE}/markets",
+                    params={"series_ticker": ser, "status": "open", "limit": limit_per_series},
+                )
+                r.raise_for_status()
+                mkts = r.json().get("markets", [])
+            except Exception:
+                mkts = []
+            return ser, mkts, fee_info
+
+        series_results = await asyncio.gather(*(_fetch_series(s) for s in series_list))
+
+        for ser, mkts, fee_info in series_results:
+            fm = float(fee_info.get("fee_multiplier") or 1.0)
+            has_mf = bool(fee_info.get("has_maker_fee"))
+            for m in mkts:
+                tk = str(m.get("ticker") or "")
+                if not tk:
+                    continue
+                yes_bid = _to_cents(m.get("yes_bid_dollars") if m.get("yes_bid_dollars") is not None else m.get("yes_bid"))
+                yes_ask, _ = _extract_yes_no_asks_cents(m)
+                raw_vol = m.get("volume_fp") if m.get("volume_fp") is not None else m.get("volume")
+                try:
+                    vol = float(raw_vol or 0.0)
+                except (TypeError, ValueError):
+                    vol = 0.0
+                close_ts = _parse_iso_ts(m.get("close_time") or m.get("expiration_time"))
+                hours_to_close = ((close_ts - now_ts) / 3600.0) if (close_ts is not None and close_ts > now_ts) else (0.0 if close_ts is not None else None)
+                mid_est = ((yes_bid + yes_ask) / 200.0) if (yes_bid and yes_ask) else 0.5
+                mf_cents = round(_kalshi_maker_fee_scaled(1.0, mid_est, fm, has_mf) * 100.0, 2)
+
+                scored = _score_mm_candidate(
+                    yes_bid_cents=yes_bid,
+                    yes_ask_cents=yes_ask,
+                    volume=vol,
+                    hours_to_close=hours_to_close,
+                    maker_fee_cents=mf_cents,
+                    min_spread=min_spread,
+                    max_spread=max_spread,
+                    min_volume=min_volume,
+                    min_hours=min_hours,
+                )
+                if not scored["eligible"]:
+                    rk = scored["reject_reason"] or "rejected"
+                    reject_counts[rk] = reject_counts.get(rk, 0) + 1
+                    continue
+
+                prelim.append({
+                    "ticker": tk,
+                    "series": ser,
+                    "title": m.get("title") or "",
+                    "volume": round(vol, 1),
+                    "hours_to_close": round(hours_to_close, 1) if hours_to_close is not None else None,
+                    "yes_bid_cents": yes_bid,
+                    "yes_ask_cents": yes_ask,
+                    "spread_cents": scored["spread_cents"],
+                    "mid_cents": scored["mid_cents"],
+                    "maker_fee_cents": mf_cents,
+                    "fee_multiplier": fm,
+                    "has_maker_fee": has_mf,
+                    "score": scored["score"],
+                    "toxicity_status": scored["toxicity_status"],
+                    "score_breakdown": scored["score_breakdown"],
+                })
+
+        prelim.sort(key=lambda x: x["score"], reverse=True)
+
+        # Run live orderbook + OFI/ATS toxicity check on top N finalists
+        if top_live_check > 0 and prelim:
+            finalists = prelim[:top_live_check]
+            checks = await asyncio.gather(
+                *(_fetch_live_book_and_flow(client, c["ticker"], depth=10, trades_limit=30) for c in finalists),
+                return_exceptions=True,
+            )
+            for cand, res in zip(finalists, checks):
+                if isinstance(res, Exception):
+                    continue
+                rescored = _score_mm_candidate(
+                    yes_bid_cents=res["yes_bid_cents"] if res["yes_bid_cents"] is not None else cand["yes_bid_cents"],
+                    yes_ask_cents=res["yes_ask_cents"] if res["yes_ask_cents"] is not None else cand["yes_ask_cents"],
+                    volume=cand["volume"],
+                    hours_to_close=cand["hours_to_close"],
+                    maker_fee_cents=cand["maker_fee_cents"],
+                    ofi=res["ofi"],
+                    ats_ratio=res["ats"]["ats_ratio"],
+                    mechanical_flag=res["ats"]["mechanical_flow_flag"],
+                    min_spread=min_spread,
+                    max_spread=max_spread,
+                    min_volume=min_volume,
+                    min_hours=min_hours,
+                )
+                if rescored["eligible"]:
+                    cand["score"] = rescored["score"]
+                    cand["spread_cents"] = rescored["spread_cents"]
+                    cand["mid_cents"] = rescored["mid_cents"]
+                    cand["toxicity_status"] = rescored["toxicity_status"]
+                    cand["score_breakdown"] = rescored["score_breakdown"]
+                cand["ofi"] = res["ofi"]
+                cand["microprice_cents"] = res["microprice_cents"]
+                cand["ats_ratio"] = res["ats"]["ats_ratio"]
+                cand["mechanical_flow_flag"] = res["ats"]["mechanical_flow_flag"]
+                half_sp = max(2.0, min(6.0, round(cand["spread_cents"] * 0.4, 1)))
+                anchor = res["microprice_cents"] if res["microprice_cents"] is not None else cand["mid_cents"]
+                cand["suggested_quote"] = _compute_mm_quotes(
+                    anchor_cents=anchor,
+                    net_yes_inventory=0.0,
+                    half_spread_cents=half_sp,
+                    toxicity_status=cand["toxicity_status"],
+                    fee_multiplier=cand["fee_multiplier"],
+                    has_maker_fee=cand["has_maker_fee"],
+                )
+
+    prelim.sort(key=lambda x: (x.get("toxicity_status") != "PAUSE", x["score"]), reverse=True)
+    return {
+        "as_of_ts": now_ts,
+        "execution_mode": "paper",
+        "series": series_list,
+        "gates": {
+            "spread_cents": [min_spread, max_spread],
+            "price_mid_cents": [15.0, 85.0],
+            "min_volume": min_volume,
+            "min_hours_to_close": min_hours,
+        },
+        "eligible_count": len(prelim),
+        "reject_counts": reject_counts,
+        "candidates": prelim[:30],
+    }
+
+
+@router.post("/mm/paper/quote")
+async def mm_paper_quote(req: PaperQuoteRequest) -> dict[str, Any]:
+    """Place or update a strictly paper two-sided quote on a Kalshi v2 ticker."""
+    tk = req.ticker.strip().upper()
+    if tk not in _MM_QUOTES and len(_MM_QUOTES) >= MAX_ACTIVE_MARKETS:
+        raise HTTPException(status_code=400, detail=f"Paper desk cap reached ({MAX_ACTIVE_MARKETS} markets).")
+
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+        live = await _fetch_live_book_and_flow(client, tk, depth=10, trades_limit=30)
+        series_ticker = str(live["market"].get("series_ticker") or tk.split("-")[0])
+        fee_info = await _get_series_fee_info(client, series_ticker)
+
+    fm = float(fee_info.get("fee_multiplier") or 1.0)
+    has_mf = bool(fee_info.get("has_maker_fee"))
+    pos = _MM_POSITIONS.setdefault(tk, _empty_position(tk))
+    if live["mid_cents"] is not None:
+        pos["last_mid_cents"] = live["mid_cents"]
+
+    anchor = live["microprice_cents"] if live["microprice_cents"] is not None else (live["mid_cents"] or 50.0)
+    net_yes = pos["yes_qty"] - pos["no_qty"]
+    q = _compute_mm_quotes(
+        anchor_cents=anchor,
+        net_yes_inventory=net_yes,
+        half_spread_cents=req.half_spread_cents,
+        skew_per_contract_cents=req.skew_per_contract_cents,
+        max_inventory=req.max_inventory,
+        toxicity_status=live["toxicity_status"],
+        fee_multiplier=fm,
+        has_maker_fee=has_mf,
+    )
+
+    now_ts = int(time.time())
+    # Seed seen trade IDs on creation so historical trades don't cause fake instant fills
+    seen = _MM_SEEN_TRADES.setdefault(tk, deque(maxlen=MAX_SEEN_TRADES_PER_MARKET))
+    if tk not in _MM_QUOTES:
+        for t in live["trades"]:
+            tid = str(t.get("trade_id") or "")
+            if tid and tid not in seen:
+                seen.append(tid)
+
+    entry = {
+        "ticker": tk,
+        "series": series_ticker,
+        "title": live["market"].get("title") or "",
+        "size": req.size,
+        "half_spread_cents": req.half_spread_cents,
+        "max_inventory": req.max_inventory,
+        "skew_per_contract_cents": req.skew_per_contract_cents,
+        "fee_multiplier": fm,
+        "has_maker_fee": has_mf,
+        "quoted_at_ts": now_ts,
+        "last_tick_ts": now_ts,
+        "ofi": live["ofi"],
+        "ats_ratio": live["ats"]["ats_ratio"],
+        "toxicity_status": live["toxicity_status"],
+        "quote": q,
+    }
+    _MM_QUOTES[tk] = entry
+    return {
+        "execution_mode": "paper",
+        "quote_entry": entry,
+        "position": _position_snapshot(pos),
+    }
+
+
+@router.post("/mm/paper/tick")
+async def mm_paper_tick(ticker: str | None = Query(None, description="Optional single ticker; omit to tick all")) -> dict[str, Any]:
+    """Poll live prints & orderbook, simulate realistic maker fills, and refresh skewed quotes."""
+    if ticker:
+        tk = ticker.strip().upper()
+        if tk not in _MM_QUOTES:
+            raise HTTPException(status_code=404, detail=f"No active paper quote for {tk}.")
+        targets = [tk]
+    else:
+        targets = list(_MM_QUOTES.keys())
+
+    if not targets:
+        return {"execution_mode": "paper", "ticked": 0, "new_fills": [], "desk": _build_desk_snapshot()}
+
+    new_fills: list[dict[str, Any]] = []
+    now_ts = int(time.time())
+
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+        results = await asyncio.gather(
+            *(_fetch_live_book_and_flow(client, tk, depth=10, trades_limit=40) for tk in targets),
+            return_exceptions=True,
+        )
+
+    for tk, res in zip(targets, results):
+        if isinstance(res, Exception):
+            continue
+        entry = _MM_QUOTES[tk]
+        pos = _MM_POSITIONS.setdefault(tk, _empty_position(tk))
+        seen = _MM_SEEN_TRADES.setdefault(tk, deque(maxlen=MAX_SEEN_TRADES_PER_MARKET))
+        seen_set = set(seen)
+        q_prev = entry["quote"]
+        fm = float(entry["fee_multiplier"])
+        has_mf = bool(entry["has_maker_fee"])
+        mid_now = res["mid_cents"]
+        if mid_now is not None:
+            pos["last_mid_cents"] = mid_now
+
+        # Evaluate newest live prints strictly after quote creation
+        for t in res["trades"]:
+            tid = str(t.get("trade_id") or "")
+            if tid and tid in seen_set:
+                continue
+            if tid:
+                seen.append(tid)
+                seen_set.add(tid)
+
+            taker_side = str(t.get("taker_side") or "").lower()
+            yes_px = _to_cents(t.get("yes_price_dollars") if t.get("yes_price_dollars") is not None else t.get("yes_price"))
+            no_px = _to_cents(t.get("no_price_dollars") if t.get("no_price_dollars") is not None else t.get("no_price"))
+            if no_px is None and yes_px is not None:
+                no_px = round(100.0 - yes_px, 2)
+            raw_sz = t.get("count_fp") if t.get("count_fp") is not None else t.get("count")
+            try:
+                sz = float(raw_sz or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if sz <= 0.0:
+                continue
+
+            fill_qty = min(float(entry["size"]), sz)
+            # If taker sells YES (taker_side == 'no'), our resting YES bid gets filled when trade <= yes_bid
+            if taker_side == "no" and q_prev["quote_yes_enabled"] and yes_px is not None and yes_px <= q_prev["yes_bid_cents"]:
+                fill_px = float(q_prev["yes_bid_cents"])
+                fee_c = round(_kalshi_maker_fee_scaled(fill_qty, fill_px / 100.0, fm, has_mf) * 100.0, 2)
+                outcome = _apply_paper_fill(pos, side="YES", price_cents=fill_px, qty=fill_qty, fee_cents=fee_c, mid_at_fill_cents=mid_now)
+                rec = {
+                    "ts": now_ts,
+                    "trade_id": tid or f"paper-{now_ts}",
+                    "ticker": tk,
+                    "side": "YES",
+                    "qty": fill_qty,
+                    "price_cents": fill_px,
+                    "fee_cents": fee_c,
+                    "mid_cents": mid_now,
+                    **outcome,
+                }
+                _MM_FILLS.appendleft(rec)
+                new_fills.append(rec)
+            # If taker buys YES (taker_side == 'yes'), our resting NO bid (equivalent to YES ask) gets filled when yes_px >= yes_ask
+            elif taker_side == "yes" and q_prev["quote_no_enabled"] and yes_px is not None and yes_px >= q_prev["yes_ask_cents"]:
+                fill_px = float(q_prev["no_bid_cents"])
+                fee_c = round(_kalshi_maker_fee_scaled(fill_qty, fill_px / 100.0, fm, has_mf) * 100.0, 2)
+                outcome = _apply_paper_fill(pos, side="NO", price_cents=fill_px, qty=fill_qty, fee_cents=fee_c, mid_at_fill_cents=mid_now)
+                rec = {
+                    "ts": now_ts,
+                    "trade_id": tid or f"paper-{now_ts}",
+                    "ticker": tk,
+                    "side": "NO",
+                    "qty": fill_qty,
+                    "price_cents": fill_px,
+                    "fee_cents": fee_c,
+                    "mid_cents": mid_now,
+                    **outcome,
+                }
+                _MM_FILLS.appendleft(rec)
+                new_fills.append(rec)
+
+        # Refresh skewed quotes for next tick
+        anchor = res["microprice_cents"] if res["microprice_cents"] is not None else (mid_now or q_prev["anchor_cents"])
+        net_yes = pos["yes_qty"] - pos["no_qty"]
+        entry["quote"] = _compute_mm_quotes(
+            anchor_cents=anchor,
+            net_yes_inventory=net_yes,
+            half_spread_cents=entry["half_spread_cents"],
+            skew_per_contract_cents=entry["skew_per_contract_cents"],
+            max_inventory=entry["max_inventory"],
+            toxicity_status=res["toxicity_status"],
+            fee_multiplier=fm,
+            has_maker_fee=has_mf,
+        )
+        entry["ofi"] = res["ofi"]
+        entry["ats_ratio"] = res["ats"]["ats_ratio"]
+        entry["toxicity_status"] = res["toxicity_status"]
+        entry["last_tick_ts"] = now_ts
+
+    return {
+        "execution_mode": "paper",
+        "ticked": len(targets),
+        "new_fills_count": len(new_fills),
+        "new_fills": new_fills,
+        "desk": _build_desk_snapshot(),
+    }
+
+
+def _build_desk_snapshot() -> dict[str, Any]:
+    positions = [_position_snapshot(p) for p in _MM_POSITIONS.values()]
+    total_paired = round(sum(p["paired_qty"] for p in positions), 2)
+    total_realized_c = round(sum(p["realized_spread_cents"] for p in positions), 2)
+    total_unrealized_c = round(sum(p["unrealized_mtm_cents"] for p in positions), 2)
+    total_fees_c = round(sum(p["fees_cents"] for p in positions), 2)
+    total_net_c = round(total_realized_c + total_unrealized_c - total_fees_c, 2)
+    total_fills = sum(p["fill_count"] for p in positions)
+    drift_sum = sum(p["adverse_drift_sum_cents"] for p in positions)
+    avg_drift = round(drift_sum / total_fills, 2) if total_fills > 0 else 0.0
+
+    return {
+        "execution_mode": "paper",
+        "summary": {
+            "active_quotes": len(_MM_QUOTES),
+            "total_fills": total_fills,
+            "paired_round_trips": total_paired,
+            "realized_spread_usd": round(total_realized_c / 100.0, 4),
+            "unrealized_mtm_usd": round(total_unrealized_c / 100.0, 4),
+            "fees_usd": round(total_fees_c / 100.0, 4),
+            "net_pnl_usd": round(total_net_c / 100.0, 4),
+            "avg_adverse_drift_cents": avg_drift,
+        },
+        "quotes": list(_MM_QUOTES.values()),
+        "positions": positions,
+        "recent_fills": list(_MM_FILLS)[:50],
+    }
+
+
+@router.get("/mm/paper/state")
+async def mm_paper_state() -> dict[str, Any]:
+    """Return full Paper Market-Maker Desk state, KPIs, open inventory, and fills."""
+    return _build_desk_snapshot()
+
+
+@router.post("/mm/paper/reset")
+async def mm_paper_reset(req: PaperResetRequest) -> dict[str, Any]:
+    """Reset the entire paper desk or remove a single ticker."""
+    if req.ticker:
+        tk = req.ticker.strip().upper()
+        _MM_QUOTES.pop(tk, None)
+        _MM_POSITIONS.pop(tk, None)
+        _MM_SEEN_TRADES.pop(tk, None)
+        return {"execution_mode": "paper", "removed": tk, "desk": _build_desk_snapshot()}
+    _MM_QUOTES.clear()
+    _MM_POSITIONS.clear()
+    _MM_SEEN_TRADES.clear()
+    _MM_FILLS.clear()
+    return {"execution_mode": "paper", "reset": True, "desk": _build_desk_snapshot()}
