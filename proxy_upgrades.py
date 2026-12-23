@@ -2148,7 +2148,7 @@ async def upgrades_health() -> dict[str, Any]:
     rebate_active, rebate_note = get_pm_us_rebate_status()
     return {
         "ok": True,
-        "version": "v9.12",
+        "version": "v9.13",
         "execution_mode": EXECUTION_MODE,
         "kalshi_use_demo": KALSHI_USE_DEMO,
         "kalshi_orders_path": KALSHI_V2_ORDERS_PATH,
