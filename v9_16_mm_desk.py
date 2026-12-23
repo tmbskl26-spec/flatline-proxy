@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
 import time
 from collections import deque
 from typing import Any
@@ -779,3 +780,76 @@ async def mm_paper_reset(req: PaperResetRequest) -> dict[str, Any]:
     _MM_SEEN_TRADES.clear()
     _MM_FILLS.clear()
     return {"execution_mode": "paper", "reset": True, "desk": _build_desk_snapshot()}
+
+
+def _build_mm_sync_rows(positions: list[dict[str, Any]], as_of_ts: int | None = None) -> list[dict[str, Any]]:
+    """Build clean Google Sheet webhook rows for positions with paired round-trips."""
+    ts = int(as_of_ts if as_of_ts is not None else time.time())
+    rows: list[dict[str, Any]] = []
+    for raw in positions:
+        p = _position_snapshot(raw) if "net_pnl_usd" not in raw else raw
+        if float(p.get("paired_qty") or 0.0) <= 0.0:
+            continue
+        rows.append({
+            "type": "mm_roundtrip",
+            "timestamp": ts,
+            "execution_mode": "paper",
+            "venue": "kalshi_v2",
+            "ticker": p.get("ticker", ""),
+            "paired_qty": round(float(p.get("paired_qty") or 0.0), 2),
+            "net_yes_inventory": round(float(p.get("net_yes_inventory") or 0.0), 2),
+            "realized_spread_usd": round(float(p.get("realized_spread_usd") or 0.0), 4),
+            "unrealized_mtm_usd": round(float(p.get("unrealized_mtm_cents") or 0.0) / 100.0, 4),
+            "fees_usd": round(float(p.get("fees_usd") or 0.0), 4),
+            "net_pnl_usd": round(float(p.get("net_pnl_usd") or 0.0), 4),
+            "avg_adverse_drift_cents": round(float(p.get("avg_adverse_drift_cents") or 0.0), 2),
+            "fill_count": int(p.get("fill_count") or 0),
+        })
+    return rows
+
+
+@router.post("/mm/paper/sync")
+async def mm_paper_sync() -> dict[str, Any]:
+    """Push paired paper Market-Maker round-trips to GSHEET_WEBHOOK_URL (never logs the URL)."""
+    webhook_url = os.getenv("GSHEET_WEBHOOK_URL", "").strip()
+    rows = _build_mm_sync_rows(list(_MM_POSITIONS.values()))
+    if not rows:
+        return {
+            "execution_mode": "paper",
+            "webhook_configured": webhook_url.startswith(("http://", "https://")),
+            "attempted": 0,
+            "sent": 0,
+            "errors": [],
+            "note": "No paired round-trips to sync yet.",
+        }
+    if not webhook_url.startswith(("http://", "https://")):
+        return {
+            "execution_mode": "paper",
+            "webhook_configured": False,
+            "attempted": len(rows),
+            "sent": 0,
+            "errors": [],
+            "rows_preview": rows[:10],
+            "note": "GSHEET_WEBHOOK_URL is not configured on this server; returning preview only.",
+        }
+
+    sent = 0
+    errors: list[str] = []
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        for row in rows:
+            try:
+                r = await client.post(webhook_url, json=row, follow_redirects=True)
+                if 200 <= r.status_code < 400:
+                    sent += 1
+                else:
+                    errors.append(f"{row['ticker']}: HTTP {r.status_code}")
+            except Exception as e:
+                errors.append(f"{row['ticker']}: {type(e).__name__}")
+
+    return {
+        "execution_mode": "paper",
+        "webhook_configured": True,
+        "attempted": len(rows),
+        "sent": sent,
+        "errors": errors,
+    }
