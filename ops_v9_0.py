@@ -47,6 +47,8 @@ def _best_cents(raw: Any) -> float | None:
     return best
 
 
+FLATLINE_VERSION = "v9.14"
+
 @router.get("/ops/status")
 async def ops_status() -> dict[str, Any]:
     """Runtime security & execution posture snapshot (never exposes secret values)."""
@@ -54,7 +56,7 @@ async def ops_status() -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     days_left = max(0.0, (PM_REBATE_END - now).total_seconds() / 86400.0)
     return {
-        "version": "v9.13",
+        "version": FLATLINE_VERSION,
         "execution_mode": os.getenv("EXECUTION_MODE", "paper"),
         "kalshi_use_demo": os.getenv("KALSHI_USE_DEMO", "true").lower() == "true",
         "cors_restricted": bool(allowed),

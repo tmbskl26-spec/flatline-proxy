@@ -19,8 +19,12 @@ ESPN = {
 }
 
 async def _get(url, params=None):
+    now = time.monotonic()
+    if len(_cache) > 200:
+        for ek in [ek for ek, (exp, _) in _cache.items() if now >= exp]:
+            _cache.pop(ek, None)
     k = f"{url}?{sorted((params or {}).items())}"
-    if k in _cache and time.monotonic() < _cache[k][0]:
+    if k in _cache and now < _cache[k][0]:
         return _cache[k][1]
     async with httpx.AsyncClient(timeout=15.0) as c:
         r = await c.get(url, params=params, headers={"Accept": "application/json"})
@@ -31,7 +35,8 @@ async def _get(url, params=None):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "execution_mode": os.getenv("EXECUTION_MODE", "paper"), "kalshi_use_demo": os.getenv("KALSHI_USE_DEMO", "true"), "timestamp": datetime.now(timezone.utc).isoformat()}
+    from ops_v9_0 import FLATLINE_VERSION
+    return {"status": "ok", "version": FLATLINE_VERSION, "execution_mode": os.getenv("EXECUTION_MODE", "paper"), "kalshi_use_demo": os.getenv("KALSHI_USE_DEMO", "true"), "timestamp": datetime.now(timezone.utc).isoformat()}
 
 @app.get("/kalshi/markets")
 async def kalshi_markets(req: Request):
@@ -63,29 +68,52 @@ async def espn(sport: str, req: Request):
     if not u: raise HTTPException(400, f"Unsupported sport: {sport}")
     return await _get(u, dict(req.query_params))
 
+_CRYPTO_CG_IDS = {
+    "BTC": "bitcoin",
+    "ETH": "ethereum",
+    "SOL": "solana",
+    "XRP": "ripple",
+    "DOGE": "dogecoin",
+    "SUI": "sui",
+    "AVAX": "avalanche-2",
+    "LINK": "chainlink",
+    "ADA": "cardano",
+}
+
 @app.get("/crypto/spot")
 async def crypto():
     try:
-        d = await _get("https://api.coingecko.com/api/v3/simple/price", {"ids": "bitcoin,ethereum,solana,ripple,dogecoin,sui,avalanche-2,chainlink,cardano", "vs_currencies": "usd", "include_24hr_change": "true"})
-        p = {
-            "BTC": d.get("bitcoin", {}).get("usd"),
-            "ETH": d.get("ethereum", {}).get("usd"),
-            "SOL": d.get("solana", {}).get("usd"),
-            "XRP": d.get("ripple", {}).get("usd"),
-            "DOGE": d.get("dogecoin", {}).get("usd"),
-            "SUI": d.get("sui", {}).get("usd"),
-            "AVAX": d.get("avalanche-2", {}).get("usd"),
-            "LINK": d.get("chainlink", {}).get("usd"),
-            "ADA": d.get("cardano", {}).get("usd"),
+        d = await _get(
+            "https://api.coingecko.com/api/v3/simple/price",
+            {"ids": ",".join(_CRYPTO_CG_IDS.values()), "vs_currencies": "usd", "include_24hr_change": "true"},
+        )
+        p = {}
+        chg = {}
+        for sym, cg_id in _CRYPTO_CG_IDS.items():
+            row = d.get(cg_id) or {}
+            if row.get("usd") is not None:
+                p[sym] = row["usd"]
+            if row.get("usd_24h_change") is not None:
+                chg[sym] = round(float(row["usd_24h_change"]), 2)
+        return {
+            "source": "coingecko",
+            "prices_usd": p,
+            "change_24h_pct": chg,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
-        return {"source": "coingecko", "prices_usd": {k: v for k, v in p.items() if v is not None}, "timestamp": datetime.now(timezone.utc).isoformat()}
     except Exception:
         p = {}
         async with httpx.AsyncClient(timeout=10.0) as c:
-            for s in ("BTC", "ETH", "SOL", "XRP"):
-                r = await c.get(f"https://api.coinbase.com/v2/prices/{s}-USD/spot")
-                p[s] = float(r.json()["data"]["amount"])
-        return {"source": "coinbase", "prices_usd": p, "timestamp": datetime.now(timezone.utc).isoformat()}
+            for s in _CRYPTO_CG_IDS:
+                try:
+                    r = await c.get(f"https://api.coinbase.com/v2/prices/{s}-USD/spot")
+                    if r.status_code == 200:
+                        amt = (r.json().get("data") or {}).get("amount")
+                        if amt is not None:
+                            p[s] = float(amt)
+                except Exception:
+                    continue
+        return {"source": "coinbase", "prices_usd": p, "change_24h_pct": {}, "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
 @app.get("/")

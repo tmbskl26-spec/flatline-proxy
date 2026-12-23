@@ -2146,9 +2146,10 @@ async def sharp_odds(
 async def upgrades_health() -> dict[str, Any]:
     """Lightweight health metadata including PMXN-2026-6 rebate status & SharpAPI config flag."""
     rebate_active, rebate_note = get_pm_us_rebate_status()
+    from ops_v9_0 import FLATLINE_VERSION
     return {
         "ok": True,
-        "version": "v9.13",
+        "version": FLATLINE_VERSION,
         "execution_mode": EXECUTION_MODE,
         "kalshi_use_demo": KALSHI_USE_DEMO,
         "kalshi_orders_path": KALSHI_V2_ORDERS_PATH,

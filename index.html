@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v9.13 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v9.14 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -1070,7 +1070,7 @@ if(b.dataset.obk&&b.dataset.obk.indexOf('kalshi.com')>=0)openU(b.dataset.obk);
 }
 function refLive(){
 var px=getPx();
-getJ(px+'/health',8000).then(function(h){$('pxBadge').textContent='Proxy: LIVE';$('pxBadge').className='b bg';$('pxStat').textContent='HTTP 200 · mode='+(h.execution_mode||'paper')+' · demo='+(h.kalshi_use_demo||'true');}).catch(function(e){$('pxBadge').textContent='Proxy: Snapshot';$('pxBadge').className='b ba';$('pxStat').textContent='Offline ('+e.message+') — showing snapshot';});
+getJ(px+'/health',8000).then(function(h){$('pxBadge').textContent='Proxy: LIVE';$('pxBadge').className='b bg';$('pxStat').textContent='HTTP 200'+(h.version?' · '+h.version:'')+' · mode='+(h.execution_mode||'paper')+' · demo='+(h.kalshi_use_demo||'true');}).catch(function(e){$('pxBadge').textContent='Proxy: Snapshot';$('pxBadge').className='b ba';$('pxStat').textContent='Offline ('+e.message+') — showing snapshot';});
 getJ(px+'/crypto/spot',8000).then(function(d){var p=d.prices_usd||{},m={BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',XRP:'XRP',DOGE:'Dogecoin',SUI:'Sui',AVAX:'Avalanche',LINK:'Chainlink',ADA:'Cardano'},n=[];Object.keys(m).forEach(function(k){if(p[k]!=null)n.push([k,m[k],+p[k]]);});if(n.length){var prevBtc=SPOT[0]?SPOT[0][2]:n[0][2];SPOT=n;rCr();var cs=$('cCoin');if(cs)cs.innerHTML='';cCrProj();if(n[0]&&prevBtc&&n[0][2]!==prevBtc)logCrSp({w:'15m',c:n[0][0],d:prevBtc,s:n[0][2],o:n[0][2]>=prevBtc?'Hit Target':'Open',t:nowHm()});}}).catch(function(){});
 }
 function go(t){
