@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v9.22 — Pro Prediction &amp; Forecasting Terminal</title>
+<title>FlatLine Pro v9.23 — Pro Prediction &amp; Forecasting Terminal</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -427,7 +427,7 @@ table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
 </div>
 <div><h3>Growth Curve (Inline SVG)</h3><div class="svg" id="stSvg"></div><div class="tw" style="margin-top:8px"><table><thead><tr><th>Horizon</th><th class="tr">Projected</th><th class="tr">Contributed</th><th class="tr">Est. Gain</th></tr></thead><tbody id="sHzTbl"></tbody></table></div><div class="mut" style="margin-top:5px">Illustrative estimates based on your assumed annual return — not guarantees.</div></div>
 </div>
-<div class="panel" id="stRefPanel"><div class="btw"><div><h3>Stocks Forecasting &amp; Reference API Keys</h3><div class="mut">Best Dec 2026 free tiers for US equity forecasting, earnings, and macro (<span class="mono">ODDS_API_KEY</span> already hooked up).</div></div><button class="btn bp bsm" id="stRefBtn" type="button" onclick="loadStockRef()">Check Key Status</button></div><div id="stRefOut" class="mut mono" style="margin-top:8px">Recommended free keys: <b>Finnhub</b> (60/min quotes + earnings), <b>Tiingo</b> (1,000/day, 30y EOD), <b>Twelve Data</b> (800/day FX/crypto/stocks), <b>FRED / BLS / BEA</b> (macro).</div></div>
+<div class="panel" id="stRefPanel"><div class="btw"><div><h3>Stocks Forecasting &amp; 24/7 Reference Signals</h3><div class="mut">Read-only US-compliant signals: Hyperliquid HIP-3 (<span class="mono">dex=xyz</span>) 24/7 stock/commodity perps (zero-key, no execution) + free API key status.</div></div><div class="row" style="gap:6px"><button class="btn bp bsm" id="stPerpBtn" type="button" onclick="loadStockPerpRef()">Refresh 24/7 Perps</button><button class="btn bsm" id="stRefBtn" type="button" onclick="loadStockRef()">Check Key Status</button></div></div><div id="stPerpOut" style="margin-top:8px"></div><div id="stRefOut" class="mut mono" style="margin-top:8px">Recommended free keys: <b>Finnhub</b> (60/min quotes + earnings), <b>Tiingo</b> (1,000/day, 30y EOD), <b>Twelve Data</b> (800/day FX/crypto/stocks), <b>FRED / BLS / BEA</b> (macro).</div></div>
 <div class="panel" id="catPanelSt"></div>
 </section>
 <section class="tab" id="tab-ledger">
@@ -2176,6 +2176,20 @@ function loadPerpRef(){
       }else{pOut.innerHTML='<div class="mut mono">Deploy v9.22 proxy to enable /crypto/perps-ref ('+esc(res[1].reason&&res[1].reason.message||'error')+').</div>';}
     }
   });
+}
+function loadStockPerpRef(){
+  var px=(typeof getPx==='function'?getPx():''),pOut=$('stPerpOut');if(!px||!pOut)return;
+  pOut.innerHTML='<div class="mut mono">Fetching live Hyperliquid HIP-3 (dex=xyz) 24/7 stock/commodity perps...</div>';
+  fetch(px+'/stocks/perps-ref?symbols=ALL&dex=xyz&limit=20').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}).then(function(d){
+    var ps=(d&&d.perps)||[];
+    if(!ps.length){pOut.innerHTML='<div class="mut mono">No 24/7 HIP-3 stock/commodity perp signals returned.</div>';return;}
+    var fmtM=function(v){v=+v||0;return v>=1e9?'$'+(v/1e9).toFixed(2)+'B':v>=1e6?'$'+(v/1e6).toFixed(1)+'M':'$'+Math.round(v).toLocaleString();};
+    pOut.innerHTML='<div class="tw"><table class="eb"><thead><tr><th>Symbol</th><th class="tr">Mark</th><th class="tr">24h %</th><th class="tr">Funding APR</th><th class="tr">Prem (bps)</th><th class="tr">Open Int</th><th class="tr">24h Vol</th><th>Signal</th></tr></thead><tbody>'+
+      ps.map(function(p){
+        var cls=p.crowd_signal==='LONG_CROWDED'?'ba':p.crowd_signal==='SHORT_CROWDED'?'bg':'';
+        return '<tr><td class="mono"><strong>'+esc(p.symbol)+'</strong></td><td class="tr mono">$'+esc(p.mark_px)+'</td><td class="tr mono '+(p.change_24h_pct>=0?'pos':'neg')+'">'+(p.change_24h_pct>=0?'+':'')+esc(p.change_24h_pct)+'%</td><td class="tr mono '+(p.funding_apr_pct>=20?'warn':p.funding_apr_pct<0?'pos':'')+'">'+(p.funding_apr_pct>=0?'+':'')+esc(p.funding_apr_pct)+'%</td><td class="tr mono">'+(p.premium_bps>=0?'+':'')+esc(p.premium_bps)+'</td><td class="tr mono">'+fmtM(p.open_interest_usd)+'</td><td class="tr mono">'+fmtM(p.volume_24h_usd)+'</td><td><span class="b '+cls+'">'+esc(p.crowd_signal)+'</span></td></tr>';
+      }).join('')+'</tbody></table></div><div class="mut" style="margin-top:4px;font-size:11px">Read-only forecasting signal only · No leveraged perp execution in Texas/US.</div>';
+  }).catch(function(e){pOut.innerHTML='<div class="mut mono">Deploy v9.23 proxy to enable /stocks/perps-ref ('+esc(e&&e.message||e)+').</div>';});
 }
 function loadStockRef(){
   var px=(typeof getPx==='function'?getPx():''),out=$('stRefOut');if(!px||!out)return;

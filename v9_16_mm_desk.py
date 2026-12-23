@@ -1229,6 +1229,7 @@ async def mm_references_status() -> dict[str, Any]:
         "zero_key_feeds": [
             {"name": "deribit_dvol", "endpoint": "/mm/references/crypto-vol", "scope": "BTC/ETH implied vol"},
             {"name": "hyperliquid_perps_ref", "endpoint": "/crypto/perps-ref", "scope": "Read-only perp funding, OI, premium & 24h vol"},
+            {"name": "hyperliquid_stocks_perps_ref", "endpoint": "/stocks/perps-ref", "scope": "Read-only 24/7 HIP-3 (dex=xyz) stock/commodity perps funding, OI, premium & 24h vol"},
             {"name": "kalshi_v2_public", "scope": "Orderbooks, series fee types, recent prints"},
             {"name": "polymarket_us_bbo", "scope": "US binary BBO ($0 straight maker fee)"},
             {"name": "nba_official_injury_pdf", "scope": "NBA official injury & ref assignments"},
@@ -1243,32 +1244,65 @@ async def mm_references_status() -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# v9.22 Read-Only Hyperliquid Perps Reference (zero-key, zero execution)
+# v9.22 / v9.23 Read-Only Hyperliquid Perps Reference (zero-key, zero execution)
 # ---------------------------------------------------------------------------
 DEFAULT_PERP_SYMBOLS = "BTC,ETH,SOL,XRP,DOGE,BNB,HYPE,LINK,AVAX"
+DEFAULT_STOCK_PERP_DEX = "xyz"
 
 
 def _parse_hyperliquid_perps(
     payload: Any,
-    symbols: tuple[str, ...] | list[str],
+    symbols: tuple[str, ...] | list[str] | str,
+    *,
+    sort_by_volume: bool = False,
+    limit: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Parse Hyperliquid metaAndAssetCtxs response into clean read-only signal rows."""
+    """Parse Hyperliquid metaAndAssetCtxs response into clean read-only signal rows.
+
+    Supports exact symbols, dex-prefixed HIP-3 tickers (e.g. 'xyz:NVDA' matching 'NVDA' or 'xyz:NVDA'),
+    and symbols='ALL' sorted by 24h notional volume.
+    """
     if not isinstance(payload, list) or len(payload) < 2:
         return []
     meta, ctxs = payload[0], payload[1]
     universe = (meta.get("universe") if isinstance(meta, dict) else None) or []
     if not isinstance(ctxs, list):
         return []
-    wanted = [s.strip().upper() for s in symbols if s.strip()]
+
+    raw_entries: list[tuple[str, int]] = []
     idx_map: dict[str, int] = {}
+    short_map: dict[str, int] = {}
     for i, u in enumerate(universe):
-        if isinstance(u, dict) and u.get("name"):
-            idx_map[str(u["name"]).upper()] = i
+        if isinstance(u, dict) and u.get("name") and not u.get("isDelisted"):
+            full_name = str(u["name"]).strip()
+            up = full_name.upper()
+            idx_map[up] = i
+            raw_entries.append((full_name, i))
+            if ":" in up:
+                short_key = up.split(":", 1)[1]
+                if short_key not in short_map:
+                    short_map[short_key] = i
+
+    if isinstance(symbols, str) and symbols.strip().upper() == "ALL":
+        targets = raw_entries
+        sort_by_volume = True
+    else:
+        wanted = (
+            [s.strip().upper() for s in symbols.split(",") if s.strip()]
+            if isinstance(symbols, str)
+            else [s.strip().upper() for s in symbols if s.strip()]
+        )
+        targets = []
+        for sym in wanted:
+            i = idx_map.get(sym)
+            if i is None:
+                i = short_map.get(sym)
+            if i is not None and i < len(universe) and isinstance(universe[i], dict):
+                targets.append((str(universe[i].get("name") or sym).strip(), i))
 
     rows: list[dict[str, Any]] = []
-    for sym in wanted:
-        i = idx_map.get(sym)
-        if i is None or i >= len(ctxs) or not isinstance(ctxs[i], dict):
+    for full_name, i in targets:
+        if i >= len(ctxs) or not isinstance(ctxs[i], dict):
             continue
         c = ctxs[i]
         try:
@@ -1293,8 +1327,10 @@ def _parse_hyperliquid_perps(
             "LONG_CROWDED" if funding_apr_pct >= 20.0
             else ("SHORT_CROWDED" if funding_apr_pct <= -5.0 else "NEUTRAL")
         )
+        display_sym = full_name.split(":", 1)[1].upper() if ":" in full_name else full_name.upper()
         rows.append({
-            "symbol": sym,
+            "symbol": display_sym,
+            "raw_symbol": full_name,
             "mark_px": round(mark_px, 6 if mark_px < 1 else (4 if mark_px < 100 else 2)),
             "oracle_px": round(oracle_px, 6 if oracle_px < 1 else (4 if oracle_px < 100 else 2)),
             "change_24h_pct": round(chg_24h_pct, 2),
@@ -1305,6 +1341,10 @@ def _parse_hyperliquid_perps(
             "volume_24h_usd": round(vol_24h, 0),
             "crowd_signal": bias,
         })
+    if sort_by_volume:
+        rows.sort(key=lambda r: r["volume_24h_usd"], reverse=True)
+    if limit is not None and limit > 0:
+        rows = rows[:limit]
     return rows
 
 
@@ -1325,6 +1365,39 @@ async def crypto_perps_ref(
     return {
         "as_of_ts": int(time.time()),
         "source": "hyperliquid_public_info",
+        "execution_mode": "read_only_reference",
+        "key_required": False,
+        "count": len(rows),
+        "perps": rows,
+    }
+
+
+@router.get("/stocks/perps-ref")
+async def stocks_perps_ref(
+    symbols: str = Query("ALL", description="Comma-separated tickers or ALL (sorted by 24h vol)"),
+    dex: str = Query(DEFAULT_STOCK_PERP_DEX, description="Hyperliquid HIP-3 builder dex name (default: xyz)"),
+    limit: int = Query(20, ge=1, le=50, description="Max rows when returning ALL"),
+) -> dict[str, Any]:
+    """Read-only Hyperliquid HIP-3 24/7 stock/commodity perps reference signal (no API key, no execution)."""
+    dex_clean = dex.strip().lower() or DEFAULT_STOCK_PERP_DEX
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        r = await client.post(
+            "https://api.hyperliquid.xyz/info",
+            json={"type": "metaAndAssetCtxs", "dex": dex_clean},
+        )
+        r.raise_for_status()
+        payload = r.json()
+    is_all = symbols.strip().upper() == "ALL"
+    rows = _parse_hyperliquid_perps(
+        payload,
+        "ALL" if is_all else [s.strip().upper() for s in symbols.split(",") if s.strip()],
+        sort_by_volume=is_all,
+        limit=limit if is_all else None,
+    )
+    return {
+        "as_of_ts": int(time.time()),
+        "source": "hyperliquid_hip3_public_info",
+        "dex": dex_clean,
         "execution_mode": "read_only_reference",
         "key_required": False,
         "count": len(rows),
