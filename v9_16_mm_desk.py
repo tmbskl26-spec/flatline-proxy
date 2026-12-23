@@ -1167,48 +1167,76 @@ async def mm_dual_compare(
 
 
 # ---------------------------------------------------------------------------
-# v9.20 Reference Feeds (zero-key Deribit DVOL + zero-secret key status)
+# v9.20 / v9.24 Reference Feeds (pooled HTTP, parallel fetch, short TTL cache)
 # ---------------------------------------------------------------------------
+_MM_CLIENT: httpx.AsyncClient | None = None
+_MM_LIMITS = httpx.Limits(max_keepalive_connections=20, max_connections=50, keepalive_expiry=30.0)
+
+
+def _get_mm_client() -> httpx.AsyncClient:
+    global _MM_CLIENT
+    if _MM_CLIENT is None or _MM_CLIENT.is_closed:
+        _MM_CLIENT = httpx.AsyncClient(timeout=HTTP_TIMEOUT, limits=_MM_LIMITS)
+    return _MM_CLIENT
+
+
+_DVOL_CACHE: tuple[float, dict[str, Any]] | None = None
+_DVOL_TTL_S = 30.0
+_PERPS_REF_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_PERPS_REF_TTL_S = 15.0
+
+
 @router.get("/mm/references/crypto-vol")
 async def mm_references_crypto_vol() -> dict[str, Any]:
-    """Fetch public zero-key Deribit DVOL implied-volatility indices for BTC and ETH."""
+    """Fetch public zero-key Deribit DVOL implied-volatility indices for BTC and ETH in parallel."""
+    global _DVOL_CACHE
+    now_mono = time.monotonic()
+    if _DVOL_CACHE and (now_mono - _DVOL_CACHE[0]) < _DVOL_TTL_S:
+        hit = dict(_DVOL_CACHE[1])
+        hit["cached"] = True
+        return hit
+
     now_ms = int(time.time() * 1000)
     start_ms = now_ms - 2 * 3600 * 1000
-    out: dict[str, Any] = {}
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
-        for coin in ("BTC", "ETH"):
-            try:
-                r = await client.get(
-                    "https://www.deribit.com/api/v2/public/get_volatility_index_data",
-                    params={
-                        "currency": coin,
-                        "start_timestamp": start_ms,
-                        "end_timestamp": now_ms,
-                        "resolution": 60,
-                    },
-                )
-                r.raise_for_status()
-                rows = (r.json().get("result") or {}).get("data") or []
-                if rows:
-                    latest = rows[-1]
-                    prev = rows[0]
-                    out[coin] = {
-                        "ok": True,
-                        "dvol": round(float(latest[4]), 2),
-                        "dvol_2h_ago": round(float(prev[4]), 2),
-                        "change_2h_pts": round(float(latest[4]) - float(prev[4]), 2),
-                        "ts_ms": int(latest[0]),
-                    }
-                else:
-                    out[coin] = {"ok": False, "error": "empty_data"}
-            except Exception as e:
-                out[coin] = {"ok": False, "error": type(e).__name__}
-    return {
+    client = _get_mm_client()
+
+    async def _fetch_dvol(coin: str) -> tuple[str, dict[str, Any]]:
+        try:
+            r = await client.get(
+                "https://www.deribit.com/api/v2/public/get_volatility_index_data",
+                params={
+                    "currency": coin,
+                    "start_timestamp": start_ms,
+                    "end_timestamp": now_ms,
+                    "resolution": 60,
+                },
+            )
+            r.raise_for_status()
+            rows = (r.json().get("result") or {}).get("data") or []
+            if rows:
+                latest = rows[-1]
+                prev = rows[0]
+                return coin, {
+                    "ok": True,
+                    "dvol": round(float(latest[4]), 2),
+                    "dvol_2h_ago": round(float(prev[4]), 2),
+                    "change_2h_pts": round(float(latest[4]) - float(prev[4]), 2),
+                    "ts_ms": int(latest[0]),
+                }
+            return coin, {"ok": False, "error": "empty_data"}
+        except Exception as e:
+            return coin, {"ok": False, "error": type(e).__name__}
+
+    out = dict(await asyncio.gather(_fetch_dvol("BTC"), _fetch_dvol("ETH")))
+    payload = {
         "as_of_ts": int(time.time()),
         "source": "deribit_public_dvol",
         "key_required": False,
+        "cached": False,
         "indices": out,
     }
+    _DVOL_CACHE = (now_mono, payload)
+    return payload
 
 
 @router.get("/mm/references/status")
@@ -1352,24 +1380,33 @@ def _parse_hyperliquid_perps(
 async def crypto_perps_ref(
     symbols: str = Query(DEFAULT_PERP_SYMBOLS, description="Comma-separated perp symbols"),
 ) -> dict[str, Any]:
-    """Read-only Hyperliquid perpetuals funding/OI/premium reference signal (no API key, no execution)."""
+    """Read-only Hyperliquid perpetuals funding/OI/premium reference signal (pooled + 15s cached)."""
     sym_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
-        r = await client.post(
-            "https://api.hyperliquid.xyz/info",
-            json={"type": "metaAndAssetCtxs"},
-        )
-        r.raise_for_status()
-        payload = r.json()
-    rows = _parse_hyperliquid_perps(payload, sym_list)
-    return {
+    ck = f"crypto|{','.join(sym_list)}"
+    now_mono = time.monotonic()
+    cached = _PERPS_REF_CACHE.get(ck)
+    if cached and (now_mono - cached[0]) < _PERPS_REF_TTL_S:
+        hit = dict(cached[1])
+        hit["cached"] = True
+        return hit
+
+    r = await _get_mm_client().post(
+        "https://api.hyperliquid.xyz/info",
+        json={"type": "metaAndAssetCtxs"},
+    )
+    r.raise_for_status()
+    rows = _parse_hyperliquid_perps(r.json(), sym_list)
+    out = {
         "as_of_ts": int(time.time()),
         "source": "hyperliquid_public_info",
         "execution_mode": "read_only_reference",
         "key_required": False,
+        "cached": False,
         "count": len(rows),
         "perps": rows,
     }
+    _PERPS_REF_CACHE[ck] = (now_mono, out)
+    return out
 
 
 @router.get("/stocks/perps-ref")
@@ -1378,28 +1415,37 @@ async def stocks_perps_ref(
     dex: str = Query(DEFAULT_STOCK_PERP_DEX, description="Hyperliquid HIP-3 builder dex name (default: xyz)"),
     limit: int = Query(20, ge=1, le=50, description="Max rows when returning ALL"),
 ) -> dict[str, Any]:
-    """Read-only Hyperliquid HIP-3 24/7 stock/commodity perps reference signal (no API key, no execution)."""
+    """Read-only Hyperliquid HIP-3 24/7 stock/commodity perps reference signal (pooled + 15s cached)."""
     dex_clean = dex.strip().lower() or DEFAULT_STOCK_PERP_DEX
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
-        r = await client.post(
-            "https://api.hyperliquid.xyz/info",
-            json={"type": "metaAndAssetCtxs", "dex": dex_clean},
-        )
-        r.raise_for_status()
-        payload = r.json()
     is_all = symbols.strip().upper() == "ALL"
+    ck = f"stocks|{dex_clean}|{'ALL' if is_all else symbols.strip().upper()}|{limit if is_all else 0}"
+    now_mono = time.monotonic()
+    cached = _PERPS_REF_CACHE.get(ck)
+    if cached and (now_mono - cached[0]) < _PERPS_REF_TTL_S:
+        hit = dict(cached[1])
+        hit["cached"] = True
+        return hit
+
+    r = await _get_mm_client().post(
+        "https://api.hyperliquid.xyz/info",
+        json={"type": "metaAndAssetCtxs", "dex": dex_clean},
+    )
+    r.raise_for_status()
     rows = _parse_hyperliquid_perps(
-        payload,
+        r.json(),
         "ALL" if is_all else [s.strip().upper() for s in symbols.split(",") if s.strip()],
         sort_by_volume=is_all,
         limit=limit if is_all else None,
     )
-    return {
+    out = {
         "as_of_ts": int(time.time()),
         "source": "hyperliquid_hip3_public_info",
         "dex": dex_clean,
         "execution_mode": "read_only_reference",
         "key_required": False,
+        "cached": False,
         "count": len(rows),
         "perps": rows,
     }
+    _PERPS_REF_CACHE[ck] = (now_mono, out)
+    return out

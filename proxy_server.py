@@ -1,12 +1,37 @@
-from fastapi.responses import FileResponse
+from contextlib import asynccontextmanager
+import asyncio
 import os, time
 from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse
 import httpx
 
-app = FastAPI(title="FlatLine Proxy")
+_shared_client: httpx.AsyncClient | None = None
+_HTTP_LIMITS = httpx.Limits(max_keepalive_connections=40, max_connections=100, keepalive_expiry=30.0)
+
+
+def _get_client() -> httpx.AsyncClient:
+    global _shared_client
+    if _shared_client is None or _shared_client.is_closed:
+        _shared_client = httpx.AsyncClient(timeout=15.0, limits=_HTTP_LIMITS)
+    return _shared_client
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    _get_client()
+    try:
+        yield
+    finally:
+        if _shared_client is not None and not _shared_client.is_closed:
+            await _shared_client.aclose()
+
+
+app = FastAPI(title="FlatLine Proxy", lifespan=_lifespan)
 _env_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(CORSMiddleware, allow_origins=_env_origins or ["*"], allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["*"])
 _cache = {}
 ESPN = {
@@ -26,10 +51,9 @@ async def _get(url, params=None):
     k = f"{url}?{sorted((params or {}).items())}"
     if k in _cache and now < _cache[k][0]:
         return _cache[k][1]
-    async with httpx.AsyncClient(timeout=15.0) as c:
-        r = await c.get(url, params=params, headers={"Accept": "application/json"})
-        r.raise_for_status()
-        d = r.json()
+    r = await _get_client().get(url, params=params, headers={"Accept": "application/json"})
+    r.raise_for_status()
+    d = r.json()
     _cache[k] = (time.monotonic() + 15, d)
     return d
 
@@ -103,16 +127,22 @@ async def crypto():
         }
     except Exception:
         p = {}
-        async with httpx.AsyncClient(timeout=10.0) as c:
-            for s in _CRYPTO_CG_IDS:
-                try:
-                    r = await c.get(f"https://api.coinbase.com/v2/prices/{s}-USD/spot")
-                    if r.status_code == 200:
-                        amt = (r.json().get("data") or {}).get("amount")
-                        if amt is not None:
-                            p[s] = float(amt)
-                except Exception:
-                    continue
+        client = _get_client()
+
+        async def _cb_spot(sym: str) -> tuple[str, float | None]:
+            try:
+                r = await client.get(f"https://api.coinbase.com/v2/prices/{sym}-USD/spot", timeout=6.0)
+                if r.status_code == 200:
+                    amt = (r.json().get("data") or {}).get("amount")
+                    if amt is not None:
+                        return sym, float(amt)
+            except Exception:
+                pass
+            return sym, None
+
+        for sym, val in await asyncio.gather(*(_cb_spot(s) for s in _CRYPTO_CG_IDS)):
+            if val is not None:
+                p[sym] = val
         return {"source": "coinbase", "prices_usd": p, "change_24h_pct": {}, "timestamp": datetime.now(timezone.utc).isoformat()}
 
 

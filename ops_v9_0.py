@@ -47,7 +47,18 @@ def _best_cents(raw: Any) -> float | None:
     return best
 
 
-FLATLINE_VERSION = "v9.23"
+FLATLINE_VERSION = "v9.24"
+
+_OPS_CLIENT: httpx.AsyncClient | None = None
+_OPS_LIMITS = httpx.Limits(max_keepalive_connections=20, max_connections=50, keepalive_expiry=30.0)
+
+
+def _get_ops_client() -> httpx.AsyncClient:
+    global _OPS_CLIENT
+    if _OPS_CLIENT is None or _OPS_CLIENT.is_closed:
+        _OPS_CLIENT = httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS, limits=_OPS_LIMITS)
+    return _OPS_CLIENT
+
 
 @router.get("/ops/status")
 async def ops_status() -> dict[str, Any]:
@@ -105,8 +116,8 @@ async def ops_watch(
     items = [t.strip() for t in tickers.split(",") if t.strip()][:12]
     if not items:
         raise HTTPException(status_code=400, detail="Provide at least one ticker")
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        rows = await asyncio.gather(*[_watch_one(client, t) for t in items])
+    client = _get_ops_client()
+    rows = await asyncio.gather(*[_watch_one(client, t) for t in items])
     return {"count": len(rows), "positions": list(rows), "timestamp": int(time.time())}
 
 
@@ -120,8 +131,7 @@ async def ops_grader_score(
     params: dict[str, str] = {}
     if date:
         params["dates"] = date.replace("-", "")
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        resp = await client.get(url, params=params)
+    resp = await _get_ops_client().get(url, params=params)
     if resp.status_code != 200:
         raise HTTPException(status_code=502, detail=f"ESPN HTTP {resp.status_code}")
 

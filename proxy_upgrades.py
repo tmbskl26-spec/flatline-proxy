@@ -1276,16 +1276,26 @@ async def scan_arbs(
         candidates.sort(key=lambda x: x[0], reverse=True)
         top_pairs = candidates[:max_book_checks]
 
-        # Walk both order books for top matched pairs
+        # Walk both order books for top matched pairs concurrently (capped at 4 pairs in flight)
         opportunities: list[dict[str, Any]] = []
-        for score, cat, pm, ka in top_pairs:
-            try:
-                pm_book, ka_book = await asyncio.gather(
-                    fetch_polymarket_us_book(client, pm["slug"]),
-                    fetch_kalshi_book(client, ka["ticker"]),
-                )
-            except Exception as exc:
-                errors[f"{pm['slug']}|{ka['ticker']}"] = str(exc)
+        _bk_sem = asyncio.Semaphore(4)
+
+        async def _fetch_pair_books(pair: tuple[float, str, dict[str, Any], dict[str, Any]]):
+            _score, _cat, _pm, _ka = pair
+            async with _bk_sem:
+                try:
+                    pb, kb = await asyncio.gather(
+                        fetch_polymarket_us_book(client, _pm["slug"]),
+                        fetch_kalshi_book(client, _ka["ticker"]),
+                    )
+                    return pair, pb, kb, None
+                except Exception as exc:
+                    return pair, None, None, exc
+
+        pair_book_results = await asyncio.gather(*[_fetch_pair_books(p) for p in top_pairs])
+        for (score, cat, pm, ka), pm_book, ka_book, bk_err in pair_book_results:
+            if bk_err is not None or pm_book is None or ka_book is None:
+                errors[f"{pm['slug']}|{ka['ticker']}"] = str(bk_err)
                 continue
 
             for pm_side, ka_side in (("yes", "no"), ("no", "yes")):
@@ -2502,41 +2512,17 @@ async def sports_inventory() -> dict[str, Any]:
 
     ka_sem = asyncio.Semaphore(2)
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        # Paginate Polymarket US open sports events (up to 4 pages * 200 = 800 events)
-        seen_pm: set[str] = set()
-        for offset in range(0, 800, 200):
+        # Fetch all 4 Polymarket US event pages and all Kalshi counts concurrently
+        async def _fetch_pm_page(offset: int) -> tuple[int, Any]:
             try:
                 r = await client.get(
                     f"{POLYMARKET_US_BASE}/events",
                     params={"active": "true", "closed": "false", "limit": 200, "offset": offset},
                 )
-                if r.status_code != 200:
-                    errors[f"pm_offset_{offset}"] = f"HTTP {r.status_code}"
-                    break
-                evs = r.json().get("events") or []
-                if not evs:
-                    break
-                for ev in evs:
-                    slug = str(ev.get("slug") or "")
-                    if not slug or slug in seen_pm:
-                        continue
-                    seen_pm.add(slug)
-                    if str(ev.get("category") or "").lower() != "sports":
-                        continue
-                    pm_events_count += 1
-                    for m in (ev.get("markets") or []):
-                        mslug = str(m.get("slug") or "").lower()
-                        if not mslug or is_blocked_combo(mslug):
-                            continue
-                        pm_markets_count += 1
-                        pfx = mslug.split("-")[0]
-                        if pfx in pm_prefixes:
-                            pm_prefixes[pfx] += 1
+                return offset, r
             except Exception as exc:
-                errors[f"pm_offset_{offset}"] = str(exc)
-                break
+                return offset, exc
 
-        # Sample key Kalshi v2 groups cleanly behind Semaphore(2)
         group_series: list[tuple[str, str]] = (
             [("games", s) for s in KALSHI_SERIES_BY_CATEGORY["sports"][:7]]
             + [("spreads_totals", s) for s in list(KALSHI_SPREAD_TOTAL_SERIES.keys())[:6]]
@@ -2569,7 +2555,37 @@ async def sports_inventory() -> dict[str, Any]:
                         return group, st, cached_pair[0], cached_pair[1], f"{exc} (stale_cache)"
                     return group, st, 0, 0, str(exc)
 
-        counts = await asyncio.gather(*[_count_series(g, s) for g, s in group_series])
+        pm_pages, counts = await asyncio.gather(
+            asyncio.gather(*[_fetch_pm_page(off) for off in range(0, 800, 200)]),
+            asyncio.gather(*[_count_series(g, s) for g, s in group_series]),
+        )
+
+        seen_pm: set[str] = set()
+        for offset, res in pm_pages:
+            if isinstance(res, Exception):
+                errors[f"pm_offset_{offset}"] = str(res)
+                continue
+            if res.status_code != 200:
+                errors[f"pm_offset_{offset}"] = f"HTTP {res.status_code}"
+                continue
+            evs = res.json().get("events") or []
+            for ev in evs:
+                slug = str(ev.get("slug") or "")
+                if not slug or slug in seen_pm:
+                    continue
+                seen_pm.add(slug)
+                if str(ev.get("category") or "").lower() != "sports":
+                    continue
+                pm_events_count += 1
+                for m in (ev.get("markets") or []):
+                    mslug = str(m.get("slug") or "").lower()
+                    if not mslug or is_blocked_combo(mslug):
+                        continue
+                    pm_markets_count += 1
+                    pfx = mslug.split("-")[0]
+                    if pfx in pm_prefixes:
+                        pm_prefixes[pfx] += 1
+
         for g, st, ev_n, mk_n, err in counts:
             if err:
                 errors[f"ka_{st}"] = err
