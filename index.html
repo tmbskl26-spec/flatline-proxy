@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v9.21 — Pro Prediction &amp; Forecasting Terminal</title>
+<title>FlatLine Pro v9.22 — Pro Prediction &amp; Forecasting Terminal</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -402,7 +402,7 @@ table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
 <div class="svg" id="crSpSvg" style="height:110px;margin-bottom:8px"></div>
 <div class="tw"><table><thead><tr><th>Win</th><th>Asset</th><th class="tr">Dip Entry</th><th class="tr">Sale Point</th><th class="tr">Move %</th><th>Outcome</th><th class="tr">Trend</th><th class="tr">Time</th></tr></thead><tbody id="csTbl"></tbody></table></div>
 </div>
-<div class="panel" id="perpRefPanel"><div class="btw"><div><h3>Crypto Perpetuals &amp; Volatility Reference (US-Compliant Read-Only)</h3><div class="mut">Zero-key live Deribit DVOL implied volatility (<span class="mono">GET /mm/references/crypto-vol</span>). Offshore leveraged perp execution is restricted in Texas/US — used strictly as forecasting/vol signal.</div></div><button class="btn bp bsm" id="crDvolBtn" type="button" onclick="loadPerpRef()">Refresh DVOL</button></div><div id="crDvolOut" class="mut mono" style="margin-top:8px">Click Refresh DVOL to load live BTC &amp; ETH implied volatility indices.</div></div>
+<div class="panel" id="perpRefPanel"><div class="btw"><div><h3>Crypto Perpetuals &amp; Volatility Reference (US-Compliant Read-Only)</h3><div class="mut">Zero-key live Deribit DVOL (<span class="mono">/mm/references/crypto-vol</span>) + Hyperliquid funding, OI &amp; premium (<span class="mono">/crypto/perps-ref</span>). Offshore perp execution is restricted in Texas/US — strictly read-only forecasting signals.</div></div><button class="btn bp bsm" id="crDvolBtn" type="button" onclick="loadPerpRef()">Refresh DVOL + Perps</button></div><div id="crDvolOut" class="mut mono" style="margin-top:8px">Click Refresh DVOL + Perps to load live BTC/ETH implied volatility and perpetual funding/OI signals.</div><div id="crPerpOut" style="margin-top:8px"></div></div>
 <div class="panel" id="catPanelCr"></div>
 </section>
 <section class="tab" id="tab-stocks">
@@ -2152,12 +2152,30 @@ function flJump(elId,msg){
   if(msg)toast(msg);
 }
 function loadPerpRef(){
-  var px=(typeof getPx==='function'?getPx():''),out=$('crDvolOut');if(!px||!out)return;
-  out.textContent='Fetching live Deribit DVOL (BTC & ETH)...';
-  fetch(px+'/mm/references/crypto-vol').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}).then(function(d){
-    var dv=(d&&d.indices)||{};
-    out.innerHTML=['BTC','ETH'].map(function(c){var x=dv[c]||{};return '<span class="b '+(x.ok?'bg':'ba')+'" style="margin-right:6px">'+c+' DVOL: '+(x.ok?(esc(x.dvol)+' ('+(x.change_2h_pts>=0?'+':'')+esc(x.change_2h_pts)+' 2h)'):esc(x.error||'n/a'))+'</span>';}).join('');
-  }).catch(function(e){out.textContent='Deploy v9.21 proxy to enable /mm/references/crypto-vol ('+(e&&e.message||e)+').';});
+  var px=(typeof getPx==='function'?getPx():''),out=$('crDvolOut'),pOut=$('crPerpOut');if(!px||!out)return;
+  out.textContent='Fetching live Deribit DVOL + Hyperliquid perp funding/OI...';
+  if(pOut)pOut.innerHTML='';
+  Promise.allSettled([
+    fetch(px+'/mm/references/crypto-vol').then(function(r){if(!r.ok)throw new Error('DVOL HTTP '+r.status);return r.json();}),
+    fetch(px+'/crypto/perps-ref').then(function(r){if(!r.ok)throw new Error('Perps HTTP '+r.status);return r.json();})
+  ]).then(function(res){
+    if(res[0].status==='fulfilled'){
+      var dv=(res[0].value&&res[0].value.indices)||{};
+      out.innerHTML=['BTC','ETH'].map(function(c){var x=dv[c]||{};return '<span class="b '+(x.ok?'bg':'ba')+'" style="margin-right:6px">'+c+' DVOL: '+(x.ok?(esc(x.dvol)+' ('+(x.change_2h_pts>=0?'+':'')+esc(x.change_2h_pts)+' 2h)'):esc(x.error||'n/a'))+'</span>';}).join('');
+    }else{out.textContent='DVOL error: '+(res[0].reason&&res[0].reason.message||'unavailable');}
+    if(pOut){
+      if(res[1].status==='fulfilled'){
+        var ps=(res[1].value&&res[1].value.perps)||[];
+        if(!ps.length){pOut.innerHTML='<div class="mut mono">No perp signals returned.</div>';return;}
+        var fmtM=function(v){v=+v||0;return v>=1e9?'$'+(v/1e9).toFixed(2)+'B':v>=1e6?'$'+(v/1e6).toFixed(1)+'M':'$'+Math.round(v).toLocaleString();};
+        pOut.innerHTML='<div class="tw"><table class="eb"><thead><tr><th>Asset</th><th class="tr">Mark</th><th class="tr">24h %</th><th class="tr">Funding APR</th><th class="tr">Prem (bps)</th><th class="tr">Open Int</th><th class="tr">24h Vol</th><th>Signal</th></tr></thead><tbody>'+
+          ps.map(function(p){
+            var cls=p.crowd_signal==='LONG_CROWDED'?'ba':p.crowd_signal==='SHORT_CROWDED'?'bg':'';
+            return '<tr><td class="mono"><strong>'+esc(p.symbol)+'</strong></td><td class="tr mono">$'+esc(p.mark_px)+'</td><td class="tr mono '+(p.change_24h_pct>=0?'pos':'neg')+'">'+(p.change_24h_pct>=0?'+':'')+esc(p.change_24h_pct)+'%</td><td class="tr mono '+(p.funding_apr_pct>=20?'warn':p.funding_apr_pct<0?'pos':'')+'">'+(p.funding_apr_pct>=0?'+':'')+esc(p.funding_apr_pct)+'%</td><td class="tr mono">'+(p.premium_bps>=0?'+':'')+esc(p.premium_bps)+'</td><td class="tr mono">'+fmtM(p.open_interest_usd)+'</td><td class="tr mono">'+fmtM(p.volume_24h_usd)+'</td><td><span class="b '+cls+'">'+esc(p.crowd_signal)+'</span></td></tr>';
+          }).join('')+'</tbody></table></div>';
+      }else{pOut.innerHTML='<div class="mut mono">Deploy v9.22 proxy to enable /crypto/perps-ref ('+esc(res[1].reason&&res[1].reason.message||'error')+').</div>';}
+    }
+  });
 }
 function loadStockRef(){
   var px=(typeof getPx==='function'?getPx():''),out=$('stRefOut');if(!px||!out)return;

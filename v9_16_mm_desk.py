@@ -1228,6 +1228,7 @@ async def mm_references_status() -> dict[str, Any]:
         "configured_keys": configured,
         "zero_key_feeds": [
             {"name": "deribit_dvol", "endpoint": "/mm/references/crypto-vol", "scope": "BTC/ETH implied vol"},
+            {"name": "hyperliquid_perps_ref", "endpoint": "/crypto/perps-ref", "scope": "Read-only perp funding, OI, premium & 24h vol"},
             {"name": "kalshi_v2_public", "scope": "Orderbooks, series fee types, recent prints"},
             {"name": "polymarket_us_bbo", "scope": "US binary BBO ($0 straight maker fee)"},
             {"name": "nba_official_injury_pdf", "scope": "NBA official injury & ref assignments"},
@@ -1238,4 +1239,94 @@ async def mm_references_status() -> dict[str, Any]:
             "maker_fee_175_series": ["KXNBAGAME", "KXNBASPREAD", "KXNBATOTAL", "KXWNBAGAME", "KXNFLGAME", "KXNFLSPREAD", "KXNHLGAME", "KXNCAAMBGAME", "KXNCAAFGAME", "KXATPMATCH", "KXWTAMATCH", "KXEPLGAME", "KXUCLGAME", "KXMLBGAME"],
             "order_flags": {"post_only": True, "time_in_force": "good_till_canceled", "cancel_order_on_pause": True},
         },
+    }
+
+
+# ---------------------------------------------------------------------------
+# v9.22 Read-Only Hyperliquid Perps Reference (zero-key, zero execution)
+# ---------------------------------------------------------------------------
+DEFAULT_PERP_SYMBOLS = "BTC,ETH,SOL,XRP,DOGE,BNB,HYPE,LINK,AVAX"
+
+
+def _parse_hyperliquid_perps(
+    payload: Any,
+    symbols: tuple[str, ...] | list[str],
+) -> list[dict[str, Any]]:
+    """Parse Hyperliquid metaAndAssetCtxs response into clean read-only signal rows."""
+    if not isinstance(payload, list) or len(payload) < 2:
+        return []
+    meta, ctxs = payload[0], payload[1]
+    universe = (meta.get("universe") if isinstance(meta, dict) else None) or []
+    if not isinstance(ctxs, list):
+        return []
+    wanted = [s.strip().upper() for s in symbols if s.strip()]
+    idx_map: dict[str, int] = {}
+    for i, u in enumerate(universe):
+        if isinstance(u, dict) and u.get("name"):
+            idx_map[str(u["name"]).upper()] = i
+
+    rows: list[dict[str, Any]] = []
+    for sym in wanted:
+        i = idx_map.get(sym)
+        if i is None or i >= len(ctxs) or not isinstance(ctxs[i], dict):
+            continue
+        c = ctxs[i]
+        try:
+            mark_px = float(c.get("markPx") or 0.0)
+            oracle_px = float(c.get("oraclePx") or 0.0)
+            prev_day_px = float(c.get("prevDayPx") or 0.0)
+            funding_hr = float(c.get("funding") or 0.0)
+            oi_coins = float(c.get("openInterest") or 0.0)
+            vol_24h = float(c.get("dayNtlVlm") or 0.0)
+            premium = float(c["premium"]) if c.get("premium") is not None else (
+                (mark_px - oracle_px) / oracle_px if oracle_px > 0 else 0.0
+            )
+        except (TypeError, ValueError):
+            continue
+        if mark_px <= 0.0:
+            continue
+        chg_24h_pct = ((mark_px - prev_day_px) / prev_day_px * 100.0) if prev_day_px > 0 else 0.0
+        # Hyperliquid funding is hourly -> annualize with 24 * 365
+        funding_apr_pct = funding_hr * 24.0 * 365.0 * 100.0
+        oi_usd = oi_coins * mark_px
+        bias = (
+            "LONG_CROWDED" if funding_apr_pct >= 20.0
+            else ("SHORT_CROWDED" if funding_apr_pct <= -5.0 else "NEUTRAL")
+        )
+        rows.append({
+            "symbol": sym,
+            "mark_px": round(mark_px, 6 if mark_px < 1 else (4 if mark_px < 100 else 2)),
+            "oracle_px": round(oracle_px, 6 if oracle_px < 1 else (4 if oracle_px < 100 else 2)),
+            "change_24h_pct": round(chg_24h_pct, 2),
+            "funding_1h_pct": round(funding_hr * 100.0, 5),
+            "funding_apr_pct": round(funding_apr_pct, 2),
+            "premium_bps": round(premium * 10000.0, 2),
+            "open_interest_usd": round(oi_usd, 0),
+            "volume_24h_usd": round(vol_24h, 0),
+            "crowd_signal": bias,
+        })
+    return rows
+
+
+@router.get("/crypto/perps-ref")
+async def crypto_perps_ref(
+    symbols: str = Query(DEFAULT_PERP_SYMBOLS, description="Comma-separated perp symbols"),
+) -> dict[str, Any]:
+    """Read-only Hyperliquid perpetuals funding/OI/premium reference signal (no API key, no execution)."""
+    sym_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        r = await client.post(
+            "https://api.hyperliquid.xyz/info",
+            json={"type": "metaAndAssetCtxs"},
+        )
+        r.raise_for_status()
+        payload = r.json()
+    rows = _parse_hyperliquid_perps(payload, sym_list)
+    return {
+        "as_of_ts": int(time.time()),
+        "source": "hyperliquid_public_info",
+        "execution_mode": "read_only_reference",
+        "key_required": False,
+        "count": len(rows),
+        "perps": rows,
     }
