@@ -82,6 +82,15 @@ table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
 .btn:disabled{opacity:.55;cursor:default}
 .qjump{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;border-radius:10px;background:rgba(15,23,42,.82);border:1px solid rgba(148,163,184,.16);margin-bottom:10px}
 .qjump .lbl{font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:.05em;margin-right:4px;font-weight:600}
+
+:root{--m:#9fb0c7}
+.mono,.b,table.eb td,.kpi,.num{font-variant-numeric:tabular-nums}
+.ngrp{font-size:10px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:#64748b;padding:10px 12px 3px}
+.ngrp:first-child{padding-top:4px}
+.nbtn{position:relative;padding:9px 12px;font-size:13.5px}
+.nbtn.on::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:3px;border-radius:3px;background:var(--c)}
+.top{backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+@media (max-width:760px){.top .row{gap:6px}#rebBadge,#mmPersBadge{display:none}}
 </style>
 </head>
 <body>
@@ -93,10 +102,16 @@ table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
 <button class="btn bsm menu" id="cNav" type="button">✕</button>
 </div>
 <nav class="nav">
-<button class="nbtn on" data-t="sports" type="button"><span>Sports</span><span class="b bg">US</span></button>
+<div class="ngrp">Trading</div>
+<button class="nbtn on" data-t="sports" type="button"><span>Live Desk</span><span class="b bg">US</span></button>
+<button class="nbtn" data-t="mm" type="button"><span>MM Desk</span><span class="b bc">Maker</span></button>
+<div class="ngrp">Research</div>
+<button class="nbtn" data-t="quant" type="button"><span>Quant Lab</span><span class="b">6 Tools</span></button>
+<div class="ngrp">Markets</div>
 <button class="nbtn" data-t="crypto" type="button"><span>Crypto</span><span class="b bc">9-Coin</span></button>
 <button class="nbtn" data-t="stocks" type="button"><span>Stocks</span></button>
-<button class="nbtn" data-t="ledger" type="button"><span>Ledger &amp; Health</span><span class="b ba">Paper</span></button>
+<div class="ngrp">System</div>
+<button class="nbtn" data-t="ledger" type="button"><span>Ops &amp; Ledger</span><span class="b ba">Paper</span></button>
 </nav>
 <div class="sfoot">Texas / US Compliant<br>Kalshi v2 + Polymarket US<br>NO parlays · NO global .com</div>
 </aside>
@@ -108,6 +123,8 @@ table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
 </div>
 <div class="row">
 <span class="b ba">PAPER</span>
+<span class="b" id="rebBadge" title="Polymarket US PMXN-2026-6 rebate countdown">Rebate: —</span>
+<span class="b" id="mmPersBadge" title="Paper MM Desk persistence status">MM State: —</span>
 <span class="b" id="pxBadge">Proxy: Checking…</span>
 <button class="btn bp bsm" id="refBtn" type="button">Refresh Live</button>
 </div>
@@ -140,6 +157,24 @@ table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
 <div id="spMore" style="text-align:center;margin-top:10px"></div>
 </div>
 <div class="panel">
+<div class="btw">
+<div><h3>Cross-Venue /arbs Auto-Matcher</h3><div class="mut">Server-side Kalshi v2 ↔ Polymarket US fee-adjusted arb &amp; low-hold scan (<span class="mono">GET /arbs</span>)</div></div>
+<div class="row"><button class="btn bp bsm" id="scanArbsBtn" type="button">Scan /arbs</button><button class="btn bsm" id="scanExtBtn" type="button">Extended Scan</button></div>
+</div>
+<div class="mut mono" id="arbsStatus" style="margin-top:6px">Click Scan /arbs to query your Azure proxy, or Extended Scan for spreads/totals &amp; season leaders.</div>
+<div id="arbsMeta" style="margin-top:8px"></div>
+<div id="arbsList" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div>
+<div id="arbsExtOut" style="margin-top:8px"></div>
+</div>
+<div class="panel">
+<div class="btw">
+<div><h3>Reference Consensus +EV Scanner</h3><div class="mut">Fee-adjusted Kalshi v2 taker &amp; maker edges vs. devigged fair probability (<span class="mono">GET /scanner/ev</span> · Paper Mode Only)</div></div>
+<div class="row"><select class="inp" id="evSport" style="width:auto;padding:4px 8px;font-size:12px"><option value="basketball_nba">NBA</option><option value="icehockey_nhl">NHL</option><option value="americanfootball_nfl">NFL</option><option value="basketball_ncaab">CBB</option><option value="americanfootball_ncaaf">CFB</option></select><input class="inp" id="evMin" type="number" step="0.5" value="1.0" style="width:68px;padding:4px 6px;font-size:12px" title="Min EV %"><button class="btn bp bsm" id="evScanBtn" type="button">Scan +EV</button><button class="btn bsm" id="evAllBtn" type="button">Sweep All Sports</button></div>
+</div>
+<div class="mut mono" id="evStatus" style="margin-top:6px">Click Scan +EV to compare live Kalshi v2 prices against devigged consensus fair values (1/4-Kelly capped at $50).</div>
+<div id="evOut" style="margin-top:8px"></div>
+</div>
+<div class="panel">
 <div class="btw"><div><h3>Live Game Dip &amp; Sale-Point Trends</h3><div class="mut">Track in-game dip entries, sale/exit points, peak rebounds &amp; capture %.</div></div><div class="row"><button class="btn bp bsm" id="gdLogBtn" type="button">Log Game Dip</button><button class="btn bsm" id="gdClrBtn" type="button">Clear</button></div></div>
 <div class="grid g4" style="margin:8px 0">
 <input class="inp" id="gdGame" placeholder="Sport / Game (e.g. NBA LAL@BOS)">
@@ -150,133 +185,6 @@ table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
 <div class="grid g4" id="gdStats" style="margin-bottom:8px"></div>
 <div class="svg" id="spSpSvg" style="height:110px;margin-bottom:8px"></div>
 <div class="tw"><table><thead><tr><th>Game / Venue</th><th class="tr">Dip (¢)</th><th class="tr">Sale (¢)</th><th class="tr">Peak (¢)</th><th class="tr">Return %</th><th>Status</th><th class="tr">Time</th></tr></thead><tbody id="gdTbl"></tbody></table></div>
-</div>
-<div class="panel">
-<div class="btw">
-<div><h3>v9.3 Game-Dip Backtester &amp; Pre-Game Monte Carlo Simulator</h3><div class="mut">Replay live Kalshi v2 1-minute candlesticks (<span class="mono">GET /backtest/game-dip</span>) or simulate upcoming win-prob paths (<span class="mono">GET /simulate/game-dip</span>)</div></div>
-<div class="row"><button class="btn bp bsm" id="gdBtBtn" type="button">Backtest Settled Games</button><button class="btn btg bsm" id="gdSimBtn" type="button">Simulate Upcoming</button></div>
-</div>
-<div class="grid g4" style="margin-top:8px">
-<div class="row" style="gap:4px"><select class="inp" id="gdSer" style="flex:1" title="Kalshi series"><option value="KXNBAGAME">NBA</option><option value="KXNHLGAME">NHL</option><option value="KXNFLGAME">NFL</option><option value="KXNCAAMBGAME">CBB</option><option value="KXNCAAFGAME">CFB</option></select><input class="inp" id="gdGames" type="number" value="10" min="3" max="20" style="width:62px" title="Settled games"></div>
-<div class="row" style="gap:4px"><input class="inp" id="gdPre" type="number" value="58" min="10" max="90" style="flex:1" title="Pre-game ¢"><input class="inp" id="gdBtDip" type="number" value="10" min="2" max="40" style="flex:1" title="Dip ¢"></div>
-<div class="row" style="gap:4px"><input class="inp" id="gdTp" type="number" value="8" min="2" max="40" style="flex:1" title="Take-profit ¢"><input class="inp" id="gdSl" type="number" value="10" min="0" max="50" style="flex:1" title="Stop-loss ¢ (0=off)"></div>
-<div class="row" style="gap:4px"><input class="inp" id="gdStk" type="number" value="25" min="1" max="500" style="flex:1" title="Stake $"><select class="inp" id="gdFee" style="flex:1"><option value="maker">Maker 0%</option><option value="taker">Taker Fee</option></select></div>
-</div>
-<div class="mut mono" id="gdSimStatus" style="margin-top:6px">Params: Series · Games · Pre-game ¢ / Dip ¢ · TP ¢ / SL ¢ (0=hold) · Stake $ / Fee mode.</div>
-<div class="grid g4" id="gdSimStats" style="margin-top:8px"></div>
-<div id="gdSimOut" style="margin-top:8px"></div>
-</div>
-<div class="panel">
-<div class="btw">
-<div><h3>v9.4 In-Game Dip Hedging Strategy Simulator &amp; Live Hedge Calc</h3><div class="mut">Compare 5 strategies across full-game dips: Hold, Equal-Profit Lock, Free-Roll, Stop-Loss &amp; 50/50 Ladder (<span class="mono">/simulate/hedge-strategies</span> · <span class="mono">/backtest/hedge-strategies</span> · <span class="mono">/hedge/live-calc</span>)</div></div>
-<div class="row"><button class="btn bp bsm" id="hgSimBtn" type="button">Simulate 5 Strategies</button><button class="btn bsm" id="hgBtBtn" type="button">Backtest Real Games</button><button class="btn btg bsm" id="hgCalcBtn" type="button">Live Hedge Calc</button><button class="btn bsm" id="hgTkBtn" type="button">Ticker Hedge</button></div>
-</div>
-<div class="grid g4" style="margin-top:8px">
-<div class="row" style="gap:4px"><select class="inp" id="hgMode" style="flex:1" title="Entry mode"><option value="dip">Dip Entry</option><option value="pregame">Pre-Game</option></select><select class="inp" id="hgVen" style="flex:1" title="Venue"><option value="kalshi">Kalshi</option><option value="polymarket_us">Poly US</option></select></div>
-<div class="row" style="gap:4px"><input class="inp" id="hgTrig" type="number" value="10" min="3" max="40" style="flex:1" title="Hedge Trigger +¢"><input class="inp" id="hgCur" type="number" value="68" min="1" max="99" style="flex:1" title="Current ¢ (Live Calc)"></div>
-<div class="row" style="gap:4px"><input class="inp" id="hgPre" type="number" value="58" min="10" max="90" style="flex:1" title="Entry / Pre-game ¢"><input class="inp" id="hgDip" type="number" value="10" min="2" max="35" style="flex:1" title="Dip ¢"></div>
-<div class="row" style="gap:4px"><input class="inp" id="hgSl" type="number" value="12" min="0" max="50" style="flex:1" title="Stop-Loss ¢"><input class="inp" id="hgStk" type="number" value="25" min="1" max="500" style="flex:1" title="Stake $"></div>
-</div>
-<div class="row" style="margin-top:6px;gap:6px"><input class="inp mono" id="hgTk" value="KXNBAGAME-26DEC25DENGSW-GSW" placeholder="Kalshi ticker for live orderbook hedge" style="flex:1;min-width:220px;font-size:11px"><select class="inp" id="hgSide" style="width:90px;font-size:12px" title="Your existing side"><option value="yes">Hold YES</option><option value="no">Hold NO</option></select></div>
-<div class="mut mono" id="hgStatus" style="margin-top:6px">Params: Mode/Venue · Hedge Trigger +¢ / Current ¢ · Entry ¢ / Dip ¢ · SL ¢ / Stake $. Uses fee toggle from panel above. Ticker Hedge pulls live Kalshi v2 book depth.</div>
-<div id="hgOut" style="margin-top:8px"></div>
-</div>
-<div class="panel">
-<div class="btw">
-<div><h3>v9.4 Reference Consensus +EV Scanner</h3><div class="mut">Fee-adjusted Kalshi v2 taker &amp; maker edges vs. devigged fair probability (<span class="mono">GET /scanner/ev</span> · Paper Mode Only)</div></div>
-<div class="row"><select class="inp" id="evSport" style="width:auto;padding:4px 8px;font-size:12px"><option value="basketball_nba">NBA</option><option value="icehockey_nhl">NHL</option><option value="americanfootball_nfl">NFL</option><option value="basketball_ncaab">CBB</option><option value="americanfootball_ncaaf">CFB</option></select><input class="inp" id="evMin" type="number" step="0.5" value="1.0" style="width:68px;padding:4px 6px;font-size:12px" title="Min EV %"><button class="btn bp bsm" id="evScanBtn" type="button">Scan +EV</button><button class="btn bsm" id="evAllBtn" type="button">Sweep All Sports</button></div>
-</div>
-<div class="mut mono" id="evStatus" style="margin-top:6px">Click Scan +EV to compare live Kalshi v2 prices against devigged consensus fair values (1/4-Kelly capped at $50).</div>
-<div id="evOut" style="margin-top:8px"></div>
-</div>
-<div class="panel">
-<div class="btw">
-<div><h3>v9.10 Research Edges: Fee Inspector, Longshot Fade &amp; Venue Router</h3><div class="mut">Live Kalshi v2 per-series fees (<span class="mono">/markets/fee-check</span>), GWU favorite-longshot bias maker scan (<span class="mono">/scanner/longshot-fade</span>) &amp; cross-venue smart router (<span class="mono">/router/best-venue</span>)</div></div>
-<div class="row"><button class="btn bp bsm" id="feCheckBtn" type="button">Fee Check</button><button class="btn bsm" id="lsScanBtn" type="button">Longshot Fade</button><button class="btn btg bsm" id="rtBtn" type="button">Best Venue Router</button></div>
-</div>
-<div class="grid g4" style="margin-top:8px">
-<input class="inp mono" id="feTk" value="KXNBAGAME-26DEC25DENGSW-GSW" placeholder="Kalshi ticker" style="font-size:11px">
-<div class="row" style="gap:4px"><input class="inp" id="fePx" type="number" value="47" min="1" max="99" style="flex:1" title="Price ¢"><input class="inp" id="feQty" type="number" value="100" min="1" max="5000" style="flex:1" title="Contracts"></div>
-<div class="row" style="gap:4px"><select class="inp" id="rtSide" style="flex:1"><option value="yes">YES</option><option value="no">NO</option></select><input class="inp" id="rtPm" type="number" value="50" min="1" max="99" placeholder="PM ¢" style="flex:1" title="PM US ask ¢ (optional)"></div>
-<div class="row" style="gap:4px"><select class="inp" id="lsSer" style="flex:1"><option value="ALL">All Series</option><option value="KXNBAGAME,KXBTCD">NBA + BTC</option><option value="KXBTCD,KXETHD,KXSOLD">Crypto Dailies</option></select><input class="inp" id="lsVol" type="number" value="100" min="0" max="100000" style="width:70px" title="Min Vol"></div>
-</div>
-<div class="mut mono" id="v910Status" style="margin-top:6px">Enter a Kalshi ticker + optional PM US ask ¢ to inspect exact maker/taker fees, fade overpriced longshots, or compare Kalshi vs. Polymarket US fill cost.</div>
-<div id="v910Out" style="margin-top:8px"></div>
-</div>
-<div class="panel">
-<div class="btw">
-<div><h3>v9.15 Quant Research Pack</h3><div class="mut">Single-venue strike-ladder arb, live OFI/ATS flow &amp; domain×horizon recalibration (<span class="mono">GET /scanner/ladder-arb</span> · <span class="mono">/flow/kalshi/{ticker}</span> · <span class="mono">/scanner/calibrated-fade</span>)</div></div>
-<div class="row"><button class="btn bp bsm" id="ldBtn" type="button">Ladder Arb</button><button class="btn bsm" id="flBtn" type="button">OFI/ATS Flow</button><button class="btn btg bsm" id="cfBtn" type="button">Calibrated Fade</button></div>
-</div>
-<div class="fg" style="margin-top:8px">
-<div class="f"><label>Ladder Symbols</label><input id="ldSym" value="BTC,ETH,SOL" placeholder="BTC,ETH,SOL,XRP,DOGE,BNB"></div>
-<div class="f"><label>Flow Kalshi Ticker</label><input id="flTk" placeholder="e.g. KXBTCD-26DEC2217-T90000"></div>
-<div class="f"><label>Calibration Series</label><input id="cfSer" value="KXBTCD,KXETHD" placeholder="KXBTCD,KXETHD"></div>
-</div>
-<div class="mut mono" id="v915Status" style="margin-top:6px">Run a single-venue monotonic strike-ladder scan, inspect live OFI/microprice/ATS &amp; mechanical flow, or check empirical logistic recalibration (min vol 250).</div>
-<div id="v915Out" style="margin-top:8px"></div>
-</div>
-<div class="panel">
-<div class="btw">
-<div><h3>v9.20 Paper Market-Maker Desk</h3><div class="mut">Play the house: two-sided maker selection, inventory skew, live-print fill simulation &amp; toxicity auto-pause (<span class="mono">PAPER ONLY · GET /mm/select</span> · <span class="mono">POST /mm/paper/quote</span> · <span class="mono">/tick</span> · <span class="mono">/state</span>)</div></div>
-<div class="row"><button class="btn bp bsm" id="mmSelBtn" type="button">Rank Makers</button><button class="btn btg bsm" id="mmAutoBtn" type="button">Auto-Quote Top 3</button><button class="btn bsm" id="mmQuoteBtn" type="button">Quote Ticker</button><button class="btn bsm" id="mmTickBtn" type="button">Tick Fills</button><button class="btn bsm" id="mmAutoTickBtn" type="button">Auto-Tick: OFF</button><button class="btn bsm" id="mmStateBtn" type="button">Desk State</button><button class="btn bsm" id="mmDualBtn" type="button">Compare PM US</button><button class="btn bsm" id="mmSyncBtn" type="button">Sync Sheet</button><button class="btn bsm" id="mmRefBtn" type="button">Ref Check</button><button class="btn bsm" id="mmResetBtn" type="button">Reset</button></div>
-</div>
-<div class="fg" style="margin-top:8px">
-<div class="f"><label>Series to Rank</label><input id="mmSer" value="KXBTCD,KXETHD,KXSOLD,KXNBAGAME,KXNHLGAME,KXNCAAWBGAME" placeholder="KXBTCD,KXETHD,..."></div>
-<div class="f"><label>Quote Kalshi Ticker</label><input id="mmTk" placeholder="Click Rank Makers or enter ticker"></div>
-<div class="f"><label>PM US Slug (for Dual Compare)</label><input id="mmPmSlug" placeholder="e.g. aec-nba-orl-atl-2026-12-19"></div>
-<div class="f"><label>Size / Half-Spread ¢</label><input id="mmSz" value="5" placeholder="5" style="width:60px;display:inline-block"> <input id="mmHs" value="3" placeholder="3" style="width:60px;display:inline-block"></div>
-</div>
-<div class="mut mono" id="mmStatus" style="margin-top:6px">Paper mode only: ranks Kalshi v2 single markets by 5 safety gates (4–25¢ spread, 15–85¢ mid, vol &ge;50, &ge;1.5h to close, live OFI/ATS toxicity) and simulates two-sided spread capture.</div>
-<div id="mmOut" style="margin-top:8px"></div>
-</div>
-<div class="panel">
-<div class="btw">
-<div><h3>v8.6 L5/L10 Hit-Rate &amp; NHL Goalie Gate</h3><div class="mut">Zero-key live player logs &amp; goalie recency (<span class="mono">GET /gate/nba/player</span> · <span class="mono">/gate/nhl/player</span> · <span class="mono">/gate/nhl/goalies</span>)</div></div>
-<div class="row"><button class="btn bp bsm" id="gtRunBtn" type="button">Check Player Gate</button><button class="btn bsm" id="gtGolBtn" type="button">Check NHL Goalies</button></div>
-</div>
-<div class="grid g4" style="margin-top:8px">
-<select class="inp" id="gtSport"><option value="nba">NBA</option><option value="nhl">NHL</option></select>
-<input class="inp" id="gtName" value="Jayson Tatum" placeholder="Player name or NHL team (e.g. CAR)">
-<select class="inp" id="gtStat"><option value="pts">PTS</option><option value="pra">PRA</option><option value="reb">REB</option><option value="ast">AST</option><option value="3pt">3PT</option><option value="pr">PR</option><option value="pa">PA</option><option value="ra">RA</option><option value="points">NHL Points</option><option value="shots">NHL Shots</option><option value="goals">NHL Goals</option><option value="assists">NHL Assists</option></select>
-<div class="row" style="gap:4px"><input class="inp" id="gtLine" type="number" step="0.5" value="24.5" style="flex:1"><select class="inp" id="gtSide" style="flex:1"><option value="over">Over</option><option value="under">Under</option></select></div>
-</div>
-<div class="mut mono" id="gtStatus" style="margin-top:6px">Enter an NBA/NHL player or NHL team abbrev (e.g. CAR, EDM, VGK) and run the gate.</div>
-<div id="gtOut" style="margin-top:8px"></div>
-</div>
-<div class="panel">
-<div class="btw">
-<div><h3>v8.7 Prop &amp; Crypto Backtester</h3><div class="mut">Simulate Kalshi fee-adjusted flat-stake props (<span class="mono">/backtest/prop</span>) &amp; CoinGecko dip-buy rules (<span class="mono">/backtest/crypto</span>)</div></div>
-<div class="row"><button class="btn bp bsm" id="btPropBtn" type="button">Backtest Prop</button><button class="btn bsm" id="btCrBtn" type="button">Backtest Crypto</button></div>
-</div>
-<div class="grid g4" style="margin-top:8px">
-<div class="row" style="gap:4px"><input class="inp" id="btEntry" type="number" value="50" min="5" max="95" style="flex:1" title="Entry ¢"><select class="inp" id="btFee" style="flex:1"><option value="taker">Taker Fee</option><option value="maker">Maker 0%</option></select></div>
-<div class="row" style="gap:4px"><input class="inp" id="btStake" type="number" value="10" min="1" max="500" style="flex:1" title="Stake $"><input class="inp" id="btLook" type="number" value="15" min="3" max="40" style="flex:1" title="Games"></div>
-<div class="row" style="gap:4px"><select class="inp" id="btSym" style="flex:1"><option>BTC</option><option>ETH</option><option>SOL</option><option>XRP</option><option>DOGE</option></select><input class="inp" id="btDays" type="number" value="30" min="7" max="90" style="flex:1" title="Days"></div>
-<div class="row" style="gap:4px"><input class="inp" id="btDip" type="number" step="0.5" value="2" style="flex:1" title="Dip %"><input class="inp" id="btTp" type="number" step="0.5" value="2" style="flex:1" title="TP %"></div>
-</div>
-<div class="mut mono" id="btStatus" style="margin-top:6px">Uses the player/stat/line/side above for Prop Backtest, or coin/dip/TP for Crypto Backtest.</div>
-<div id="btOut" style="margin-top:8px"></div>
-</div>
-<div class="panel">
-<div class="btw">
-<div><h3>v8.5 Bundle Arb, Wide-Maker &amp; Flow Scanner</h3><div class="mut">Single-venue Kalshi v2 scanner across NBA, NHL, NFL, CBB, CFB &amp; Crypto (<span class="mono">GET /scanner/bundles-and-makers</span>) + free daily slates (<span class="mono">GET /sports/slate/{sport}</span>)</div></div>
-<div class="row"><select class="inp" id="bmGroup" style="width:auto;padding:4px 8px;font-size:12px"><option value="all">All Groups</option><option value="nba">NBA</option><option value="nhl">NHL</option><option value="nfl">NFL</option><option value="cbb">CBB</option><option value="cfb">CFB</option><option value="crypto">Crypto</option></select><button class="btn bp bsm" id="bmScanBtn" type="button">Scan Bundles/Makers</button><button class="btn bsm" id="slLoadBtn" type="button">Load Slate</button></div>
-</div>
-<div class="mut mono" id="bmStatus" style="margin-top:6px">Click Scan Bundles/Makers to query live Kalshi v2 liquidity tiers &amp; daily slates.</div>
-<div id="bmSummary" class="grid g3" style="margin-top:8px"></div>
-<div id="bmOut" style="margin-top:8px"></div>
-<div id="slOut" style="margin-top:10px"></div>
-</div>
-<div class="panel">
-<div class="btw">
-<div><h3>Cross-Venue /arbs Auto-Matcher</h3><div class="mut">Server-side Kalshi v2 ↔ Polymarket US fee-adjusted arb &amp; low-hold scan (<span class="mono">GET /arbs</span>)</div></div>
-<div class="row"><button class="btn bp bsm" id="scanArbsBtn" type="button">Scan /arbs</button><button class="btn bsm" id="scanExtBtn" type="button">Extended Scan</button></div>
-</div>
-<div class="mut mono" id="arbsStatus" style="margin-top:6px">Click Scan /arbs to query your Azure proxy, or Extended Scan for spreads/totals &amp; season leaders.</div>
-<div id="arbsMeta" style="margin-top:8px"></div>
-<div id="arbsList" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div>
-<div id="arbsExtOut" style="margin-top:8px"></div>
 </div>
 <div class="grid g2">
 <div class="panel">
@@ -327,9 +235,25 @@ table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
 <div class="sub" id="hOut" style="margin-top:10px"></div>
 </div>
 </div>
+</section>
+<section class="tab" id="tab-mm">
 <div class="panel">
 <div class="btw">
-<div><h3>v8.9 Fee-Adjusted Maker &amp; Inventory-Skew Calculator</h3><div class="mut">Avellaneda–Stoikov reservation price <span class="mono">r = s − q·γ·σ²·(T−t)</span> + exact 2026 break-even win rates (Kalshi vs. Polymarket US)</div></div>
+<div><h3>Paper Market-Maker Desk</h3><div class="mut">Play the house: two-sided maker selection, inventory skew, live-print fill simulation &amp; toxicity auto-pause (<span class="mono">PAPER ONLY · GET /mm/select</span> · <span class="mono">POST /mm/paper/quote</span> · <span class="mono">/tick</span> · <span class="mono">/state</span>)</div></div>
+<div class="row"><button class="btn bp bsm" id="mmSelBtn" type="button">Rank Makers</button><button class="btn btg bsm" id="mmAutoBtn" type="button">Auto-Quote Top 3</button><button class="btn bsm" id="mmQuoteBtn" type="button">Quote Ticker</button><button class="btn bsm" id="mmTickBtn" type="button">Tick Fills</button><button class="btn bsm" id="mmAutoTickBtn" type="button">Auto-Tick: OFF</button><button class="btn bsm" id="mmStateBtn" type="button">Desk State</button><button class="btn bsm" id="mmDualBtn" type="button">Compare PM US</button><button class="btn bsm" id="mmSyncBtn" type="button">Sync Sheet</button><button class="btn bsm" id="mmRefBtn" type="button">Ref Check</button><button class="btn bsm" id="mmCloseBtn" type="button">Close Ticker</button><button class="btn bsm" id="mmResetBtn" type="button">Reset</button></div>
+</div>
+<div class="fg" style="margin-top:8px">
+<div class="f"><label>Series to Rank</label><input id="mmSer" value="KXBTCD,KXETHD,KXSOLD,KXNBAGAME,KXNHLGAME,KXNCAAWBGAME" placeholder="KXBTCD,KXETHD,..."></div>
+<div class="f"><label>Quote Kalshi Ticker</label><input id="mmTk" placeholder="Click Rank Makers or enter ticker"></div>
+<div class="f"><label>PM US Slug (for Dual Compare)</label><input id="mmPmSlug" placeholder="e.g. aec-nba-orl-atl-2026-12-19"></div>
+<div class="f"><label>Size / Half-Spread ¢</label><input id="mmSz" value="5" placeholder="5" style="width:60px;display:inline-block"> <input id="mmHs" value="3" placeholder="3" style="width:60px;display:inline-block"></div>
+</div>
+<div class="mut mono" id="mmStatus" style="margin-top:6px">Paper mode only: ranks Kalshi v2 single markets by 5 safety gates (4–25¢ spread, 15–85¢ mid, vol &ge;50, &ge;1.5h to close, live OFI/ATS toxicity) and simulates two-sided spread capture.</div>
+<div id="mmOut" style="margin-top:8px"></div>
+</div>
+<div class="panel">
+<div class="btw">
+<div><h3>Fee-Adjusted Maker &amp; Inventory-Skew Calculator</h3><div class="mut">Avellaneda–Stoikov reservation price <span class="mono">r = s − q·γ·σ²·(T−t)</span> + exact 2026 break-even win rates (Kalshi vs. Polymarket US)</div></div>
 <span class="b bc">Maker-First</span>
 </div>
 <div class="grid g4" style="margin-top:8px">
@@ -345,6 +269,103 @@ table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
 <div id="skOut" class="grid g4" style="margin-top:10px"></div>
 <div class="mut" id="skNote" style="margin-top:6px"></div>
 </div>
+<div class="panel">
+<div class="btw">
+<div><h3>Bundle Arb, Wide-Maker &amp; Flow Scanner</h3><div class="mut">Single-venue Kalshi v2 scanner across NBA, NHL, NFL, CBB, CFB &amp; Crypto (<span class="mono">GET /scanner/bundles-and-makers</span>) + free daily slates (<span class="mono">GET /sports/slate/{sport}</span>)</div></div>
+<div class="row"><select class="inp" id="bmGroup" style="width:auto;padding:4px 8px;font-size:12px"><option value="all">All Groups</option><option value="nba">NBA</option><option value="nhl">NHL</option><option value="nfl">NFL</option><option value="cbb">CBB</option><option value="cfb">CFB</option><option value="crypto">Crypto</option></select><button class="btn bp bsm" id="bmScanBtn" type="button">Scan Bundles/Makers</button><button class="btn bsm" id="slLoadBtn" type="button">Load Slate</button></div>
+</div>
+<div class="mut mono" id="bmStatus" style="margin-top:6px">Click Scan Bundles/Makers to query live Kalshi v2 liquidity tiers &amp; daily slates.</div>
+<div id="bmSummary" class="grid g3" style="margin-top:8px"></div>
+<div id="bmOut" style="margin-top:8px"></div>
+<div id="slOut" style="margin-top:10px"></div>
+</div>
+</section>
+<section class="tab" id="tab-quant">
+<div class="panel">
+<div class="btw">
+<div><h3>Game-Dip Backtester &amp; Pre-Game Monte Carlo Simulator</h3><div class="mut">Replay live Kalshi v2 1-minute candlesticks (<span class="mono">GET /backtest/game-dip</span>) or simulate upcoming win-prob paths (<span class="mono">GET /simulate/game-dip</span>)</div></div>
+<div class="row"><button class="btn bp bsm" id="gdBtBtn" type="button">Backtest Settled Games</button><button class="btn btg bsm" id="gdSimBtn" type="button">Simulate Upcoming</button></div>
+</div>
+<div class="grid g4" style="margin-top:8px">
+<div class="row" style="gap:4px"><select class="inp" id="gdSer" style="flex:1" title="Kalshi series"><option value="KXNBAGAME">NBA</option><option value="KXNHLGAME">NHL</option><option value="KXNFLGAME">NFL</option><option value="KXNCAAMBGAME">CBB</option><option value="KXNCAAFGAME">CFB</option></select><input class="inp" id="gdGames" type="number" value="10" min="3" max="20" style="width:62px" title="Settled games"></div>
+<div class="row" style="gap:4px"><input class="inp" id="gdPre" type="number" value="58" min="10" max="90" style="flex:1" title="Pre-game ¢"><input class="inp" id="gdBtDip" type="number" value="10" min="2" max="40" style="flex:1" title="Dip ¢"></div>
+<div class="row" style="gap:4px"><input class="inp" id="gdTp" type="number" value="8" min="2" max="40" style="flex:1" title="Take-profit ¢"><input class="inp" id="gdSl" type="number" value="10" min="0" max="50" style="flex:1" title="Stop-loss ¢ (0=off)"></div>
+<div class="row" style="gap:4px"><input class="inp" id="gdStk" type="number" value="25" min="1" max="500" style="flex:1" title="Stake $"><select class="inp" id="gdFee" style="flex:1"><option value="maker">Maker 0%</option><option value="taker">Taker Fee</option></select></div>
+</div>
+<div class="mut mono" id="gdSimStatus" style="margin-top:6px">Params: Series · Games · Pre-game ¢ / Dip ¢ · TP ¢ / SL ¢ (0=hold) · Stake $ / Fee mode.</div>
+<div class="grid g4" id="gdSimStats" style="margin-top:8px"></div>
+<div id="gdSimOut" style="margin-top:8px"></div>
+</div>
+<div class="panel">
+<div class="btw">
+<div><h3>In-Game Dip Hedging Strategy Simulator &amp; Live Hedge Calc</h3><div class="mut">Compare 5 strategies across full-game dips: Hold, Equal-Profit Lock, Free-Roll, Stop-Loss &amp; 50/50 Ladder (<span class="mono">/simulate/hedge-strategies</span> · <span class="mono">/backtest/hedge-strategies</span> · <span class="mono">/hedge/live-calc</span>)</div></div>
+<div class="row"><button class="btn bp bsm" id="hgSimBtn" type="button">Simulate 5 Strategies</button><button class="btn bsm" id="hgBtBtn" type="button">Backtest Real Games</button><button class="btn btg bsm" id="hgCalcBtn" type="button">Live Hedge Calc</button><button class="btn bsm" id="hgTkBtn" type="button">Ticker Hedge</button></div>
+</div>
+<div class="grid g4" style="margin-top:8px">
+<div class="row" style="gap:4px"><select class="inp" id="hgMode" style="flex:1" title="Entry mode"><option value="dip">Dip Entry</option><option value="pregame">Pre-Game</option></select><select class="inp" id="hgVen" style="flex:1" title="Venue"><option value="kalshi">Kalshi</option><option value="polymarket_us">Poly US</option></select></div>
+<div class="row" style="gap:4px"><input class="inp" id="hgTrig" type="number" value="10" min="3" max="40" style="flex:1" title="Hedge Trigger +¢"><input class="inp" id="hgCur" type="number" value="68" min="1" max="99" style="flex:1" title="Current ¢ (Live Calc)"></div>
+<div class="row" style="gap:4px"><input class="inp" id="hgPre" type="number" value="58" min="10" max="90" style="flex:1" title="Entry / Pre-game ¢"><input class="inp" id="hgDip" type="number" value="10" min="2" max="35" style="flex:1" title="Dip ¢"></div>
+<div class="row" style="gap:4px"><input class="inp" id="hgSl" type="number" value="12" min="0" max="50" style="flex:1" title="Stop-Loss ¢"><input class="inp" id="hgStk" type="number" value="25" min="1" max="500" style="flex:1" title="Stake $"></div>
+</div>
+<div class="row" style="margin-top:6px;gap:6px"><input class="inp mono" id="hgTk" value="KXNBAGAME-26DEC25DENGSW-GSW" placeholder="Kalshi ticker for live orderbook hedge" style="flex:1;min-width:220px;font-size:11px"><select class="inp" id="hgSide" style="width:90px;font-size:12px" title="Your existing side"><option value="yes">Hold YES</option><option value="no">Hold NO</option></select></div>
+<div class="mut mono" id="hgStatus" style="margin-top:6px">Params: Mode/Venue · Hedge Trigger +¢ / Current ¢ · Entry ¢ / Dip ¢ · SL ¢ / Stake $. Uses fee toggle from panel above. Ticker Hedge pulls live Kalshi v2 book depth.</div>
+<div id="hgOut" style="margin-top:8px"></div>
+</div>
+<div class="panel">
+<div class="btw">
+<div><h3>Research Edges: Fee Inspector, Longshot Fade &amp; Venue Router</h3><div class="mut">Live Kalshi v2 per-series fees (<span class="mono">/markets/fee-check</span>), GWU favorite-longshot bias maker scan (<span class="mono">/scanner/longshot-fade</span>) &amp; cross-venue smart router (<span class="mono">/router/best-venue</span>)</div></div>
+<div class="row"><button class="btn bp bsm" id="feCheckBtn" type="button">Fee Check</button><button class="btn bsm" id="lsScanBtn" type="button">Longshot Fade</button><button class="btn btg bsm" id="rtBtn" type="button">Best Venue Router</button></div>
+</div>
+<div class="grid g4" style="margin-top:8px">
+<input class="inp mono" id="feTk" value="KXNBAGAME-26DEC25DENGSW-GSW" placeholder="Kalshi ticker" style="font-size:11px">
+<div class="row" style="gap:4px"><input class="inp" id="fePx" type="number" value="47" min="1" max="99" style="flex:1" title="Price ¢"><input class="inp" id="feQty" type="number" value="100" min="1" max="5000" style="flex:1" title="Contracts"></div>
+<div class="row" style="gap:4px"><select class="inp" id="rtSide" style="flex:1"><option value="yes">YES</option><option value="no">NO</option></select><input class="inp" id="rtPm" type="number" value="50" min="1" max="99" placeholder="PM ¢" style="flex:1" title="PM US ask ¢ (optional)"></div>
+<div class="row" style="gap:4px"><select class="inp" id="lsSer" style="flex:1"><option value="ALL">All Series</option><option value="KXNBAGAME,KXBTCD">NBA + BTC</option><option value="KXBTCD,KXETHD,KXSOLD">Crypto Dailies</option></select><input class="inp" id="lsVol" type="number" value="100" min="0" max="100000" style="width:70px" title="Min Vol"></div>
+</div>
+<div class="mut mono" id="v910Status" style="margin-top:6px">Enter a Kalshi ticker + optional PM US ask ¢ to inspect exact maker/taker fees, fade overpriced longshots, or compare Kalshi vs. Polymarket US fill cost.</div>
+<div id="v910Out" style="margin-top:8px"></div>
+</div>
+<div class="panel">
+<div class="btw">
+<div><h3>Quant Research Pack</h3><div class="mut">Single-venue strike-ladder arb, live OFI/ATS flow &amp; domain×horizon recalibration (<span class="mono">GET /scanner/ladder-arb</span> · <span class="mono">/flow/kalshi/{ticker}</span> · <span class="mono">/scanner/calibrated-fade</span>)</div></div>
+<div class="row"><button class="btn bp bsm" id="ldBtn" type="button">Ladder Arb</button><button class="btn bsm" id="flBtn" type="button">OFI/ATS Flow</button><button class="btn btg bsm" id="cfBtn" type="button">Calibrated Fade</button></div>
+</div>
+<div class="fg" style="margin-top:8px">
+<div class="f"><label>Ladder Symbols</label><input id="ldSym" value="BTC,ETH,SOL" placeholder="BTC,ETH,SOL,XRP,DOGE,BNB"></div>
+<div class="f"><label>Flow Kalshi Ticker</label><input id="flTk" placeholder="e.g. KXBTCD-26DEC2217-T90000"></div>
+<div class="f"><label>Calibration Series</label><input id="cfSer" value="KXBTCD,KXETHD" placeholder="KXBTCD,KXETHD"></div>
+</div>
+<div class="mut mono" id="v915Status" style="margin-top:6px">Run a single-venue monotonic strike-ladder scan, inspect live OFI/microprice/ATS &amp; mechanical flow, or check empirical logistic recalibration (min vol 250).</div>
+<div id="v915Out" style="margin-top:8px"></div>
+</div>
+<div class="panel">
+<div class="btw">
+<div><h3>L5/L10 Hit-Rate &amp; NHL Goalie Gate</h3><div class="mut">Zero-key live player logs &amp; goalie recency (<span class="mono">GET /gate/nba/player</span> · <span class="mono">/gate/nhl/player</span> · <span class="mono">/gate/nhl/goalies</span>)</div></div>
+<div class="row"><button class="btn bp bsm" id="gtRunBtn" type="button">Check Player Gate</button><button class="btn bsm" id="gtGolBtn" type="button">Check NHL Goalies</button></div>
+</div>
+<div class="grid g4" style="margin-top:8px">
+<select class="inp" id="gtSport"><option value="nba">NBA</option><option value="nhl">NHL</option></select>
+<input class="inp" id="gtName" value="Jayson Tatum" placeholder="Player name or NHL team (e.g. CAR)">
+<select class="inp" id="gtStat"><option value="pts">PTS</option><option value="pra">PRA</option><option value="reb">REB</option><option value="ast">AST</option><option value="3pt">3PT</option><option value="pr">PR</option><option value="pa">PA</option><option value="ra">RA</option><option value="points">NHL Points</option><option value="shots">NHL Shots</option><option value="goals">NHL Goals</option><option value="assists">NHL Assists</option></select>
+<div class="row" style="gap:4px"><input class="inp" id="gtLine" type="number" step="0.5" value="24.5" style="flex:1"><select class="inp" id="gtSide" style="flex:1"><option value="over">Over</option><option value="under">Under</option></select></div>
+</div>
+<div class="mut mono" id="gtStatus" style="margin-top:6px">Enter an NBA/NHL player or NHL team abbrev (e.g. CAR, EDM, VGK) and run the gate.</div>
+<div id="gtOut" style="margin-top:8px"></div>
+</div>
+<div class="panel">
+<div class="btw">
+<div><h3>Prop &amp; Crypto Backtester</h3><div class="mut">Simulate Kalshi fee-adjusted flat-stake props (<span class="mono">/backtest/prop</span>) &amp; CoinGecko dip-buy rules (<span class="mono">/backtest/crypto</span>)</div></div>
+<div class="row"><button class="btn bp bsm" id="btPropBtn" type="button">Backtest Prop</button><button class="btn bsm" id="btCrBtn" type="button">Backtest Crypto</button></div>
+</div>
+<div class="grid g4" style="margin-top:8px">
+<div class="row" style="gap:4px"><input class="inp" id="btEntry" type="number" value="50" min="5" max="95" style="flex:1" title="Entry ¢"><select class="inp" id="btFee" style="flex:1"><option value="taker">Taker Fee</option><option value="maker">Maker 0%</option></select></div>
+<div class="row" style="gap:4px"><input class="inp" id="btStake" type="number" value="10" min="1" max="500" style="flex:1" title="Stake $"><input class="inp" id="btLook" type="number" value="15" min="3" max="40" style="flex:1" title="Games"></div>
+<div class="row" style="gap:4px"><select class="inp" id="btSym" style="flex:1"><option>BTC</option><option>ETH</option><option>SOL</option><option>XRP</option><option>DOGE</option></select><input class="inp" id="btDays" type="number" value="30" min="7" max="90" style="flex:1" title="Days"></div>
+<div class="row" style="gap:4px"><input class="inp" id="btDip" type="number" step="0.5" value="2" style="flex:1" title="Dip %"><input class="inp" id="btTp" type="number" step="0.5" value="2" style="flex:1" title="TP %"></div>
+</div>
+<div class="mut mono" id="btStatus" style="margin-top:6px">Uses the player/stat/line/side above for Prop Backtest, or coin/dip/TP for Crypto Backtest.</div>
+<div id="btOut" style="margin-top:8px"></div>
+</div>
 </section>
 <section class="tab" id="tab-crypto">
 <div class="panel">
@@ -357,7 +378,7 @@ table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
 </div>
 <div class="panel">
 <div class="btw">
-<div><h3>Live Crypto Strike Radar (v8.5)</h3><div class="mut">CoinGecko spot vs. Kalshi <span class="mono">KXBTC15M / KXBTCD / KXETHD</span> (<span class="mono">GET /crypto/radar</span> · <span class="mono">SINGLE_VENUE_EDGE</span>)</div></div>
+<div><h3>Live Crypto Strike Radar</h3><div class="mut">CoinGecko spot vs. Kalshi <span class="mono">KXBTC15M / KXBTCD / KXETHD</span> (<span class="mono">GET /crypto/radar</span> · <span class="mono">SINGLE_VENUE_EDGE</span>)</div></div>
 <div class="row"><input class="inp" id="crRadDist" type="number" value="6" min="1" max="25" style="width:62px;padding:4px 6px;font-size:12px" title="Max % distance from spot"><button class="btn bp bsm" id="crRadBtn" type="button">Refresh Radar</button></div>
 </div>
 <div class="mut mono" id="crRadStatus" style="margin-top:6px">Click Refresh Radar to load spot cushions &amp; volume tiers.</div>
@@ -365,7 +386,7 @@ table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
 </div>
 <div class="panel">
 <div class="btw">
-<div><h3>v9.11 Crypto +EV Pricer</h3><div class="mut">Driftless lognormal <span class="mono">N(d2)</span> fair value across Kalshi v2 crypto dailies (<span class="mono">GET /scanner/crypto-ev</span> · Paper Mode Only)</div></div>
+<div><h3>Crypto +EV Pricer</h3><div class="mut">Driftless lognormal <span class="mono">N(d2)</span> fair value across Kalshi v2 crypto dailies (<span class="mono">GET /scanner/crypto-ev</span> · Paper Mode Only)</div></div>
 <div class="row"><select class="inp" id="crEvSym" style="width:auto;padding:4px 8px;font-size:12px"><option value="ALL">ALL (6 Coins)</option><option value="BTC,ETH,SOL">BTC,ETH,SOL</option><option value="BTC">BTC</option><option value="ETH">ETH</option><option value="SOL">SOL</option><option value="XRP">XRP</option><option value="DOGE">DOGE</option><option value="BNB">BNB</option></select><input class="inp" id="crEvMin" type="number" step="0.5" value="1.0" style="width:64px;padding:4px 6px;font-size:12px" title="Min EV %"><input class="inp" id="crEvHrs" type="number" step="0.25" value="0.5" min="0.05" max="72" style="width:64px;padding:4px 6px;font-size:12px" title="Min Hours to Expiry"><button class="btn bp bsm" id="crEvScanBtn" type="button">Scan Crypto +EV</button></div>
 </div>
 <div class="mut mono" id="crEvStatus" style="margin-top:6px">Select a coin or basket (ALL / BTC,ETH,SOL) and click Scan Crypto +EV to compare live Kalshi threshold binaries with per-series fees.</div>
@@ -476,7 +497,7 @@ table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
 </div>
 <div class="panel">
 <div class="btw">
-<div><h3>v9.2 Ops, Security, Risk Guard &amp; 1-Click Card Grader</h3><div class="mut">Live <span class="mono">/ops/status</span> · <span class="mono">/ops/watch</span> · <span class="mono">/ops/grade-card</span> · <span class="mono">/ops/risk-check</span> · <span class="mono">/ops/grader/score</span></div></div>
+<div><h3>Ops, Security, Risk Guard &amp; 1-Click Card Grader</h3><div class="mut">Live <span class="mono">/ops/status</span> · <span class="mono">/ops/watch</span> · <span class="mono">/ops/grade-card</span> · <span class="mono">/ops/risk-check</span> · <span class="mono">/ops/grader/score</span></div></div>
 <div class="row" style="gap:4px"><button class="btn bsm" id="opStatBtn" type="button">Check Posture</button><button class="btn bp bsm" id="opWatchBtn" type="button">Refresh Card</button><label class="mut" style="font-size:11px;display:flex;align-items:center;gap:3px;cursor:pointer"><input type="checkbox" id="opAutoChk"> 30s Auto</label><button class="btn bsm" id="opRiskBtn" type="button">Risk Guard</button><button class="btn btg bsm" id="opGradeBtn" type="button">Grade Card</button><button class="btn bsm" id="opClvBtn" type="button">CLV Snapshot</button><button class="btn bsm" id="opClvSyncBtn" type="button">Sync CLV</button><button class="btn bsm" id="opGrdBtn" type="button">Fetch Scores</button></div>
 </div>
 <div class="grid g4" id="opStatOut" style="margin-top:8px"></div>
@@ -490,7 +511,7 @@ table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
 </div>
 <div class="panel">
 <div class="btw">
-<div><h3>v8.9 CLV &amp; Brier Calibration Tracker</h3><div class="mut">Track rolling Closing Line Value, Brier score &amp; Favorite–Longshot buckets (local-only, requires 100+ settled paper bets before live capital)</div></div>
+<div><h3>CLV &amp; Brier Calibration Tracker</h3><div class="mut">Track rolling Closing Line Value, Brier score &amp; Favorite–Longshot buckets (local-only, requires 100+ settled paper bets before live capital)</div></div>
 <div class="row"><button class="btn bp bsm" id="calAddBtn" type="button">Add Settled Bet</button><button class="btn bsm" id="calCsvBtn" type="button">Export CSV</button><button class="btn bsm" id="calJsonBtn" type="button">Export JSON</button><button class="btn bsm" id="calImpBtn" type="button">Import JSON</button><input type="file" id="calImpFile" accept=".json" style="display:none"><button class="btn bsm" id="calClrBtn" type="button">Reset</button></div>
 </div>
 <div class="grid g4" style="margin:8px 0">
@@ -521,7 +542,7 @@ table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
 'use strict';
 window.addEventListener('error',function(e){var b=$('errBox'),t=$('errTxt');if(b&&t){t.textContent=(e.message||'Error')+(e.lineno?' (L'+e.lineno+')':'');b.style.display='block';}});
 var DEF_PX='https://flatline-proxy.calmstone-6d76d6b8.westus2.azurecontainerapps.io',K_LG='fl_lite_lg_v3',K_PX='fl_lite_px_v2',K_WH='fl_lite_wh_v1';
-var META={sports:['Sports','NBA · NFL · CBB · CFB · NHL · Soccer · Tennis'],crypto:['Crypto','9-coin spot · dip levels · 5m–30m events'],stocks:['Stocks','Long-term basket · dip zones · compounding'],ledger:['Ledger & Health','EdgeForce 2026 · paper tests · proxy health']};
+var META={sports:['Live Desk','Edge board · /arbs · +EV · order-book preflight'],mm:['MM Desk','Two-sided paper maker · inventory skew · bundle & flow'],quant:['Quant Lab','Dip & hedge sims · fee & fade edges · hit-rate & backtests'],crypto:['Crypto','9-coin spot · dip levels · 5m–30m events'],stocks:['Stocks','Long-term basket · dip zones · compounding'],ledger:['Ops & Ledger','EdgeForce 2026 · security · alerts · catalysts']};
 var SPORTS=['All Sports','NBA','NFL','CBB','CFB','NHL','Soccer','Tennis'],spF='All Sports',spS='All',spLim=20,spOpen={},crTf='All';
 var SPOT=[['BTC','Bitcoin',46239],['ETH','Ethereum',1544.30],['SOL','Solana',58.91],['XRP','XRP',0.779416],['DOGE','Dogecoin',0.048703],['SUI','Sui',0.598531],['AVAX','Avalanche',6.12],['LINK','Chainlink',7.95],['ADA','Cardano',0.132711]];
 var SPOT_CHG={};
@@ -1138,7 +1159,12 @@ if(b.dataset.obk&&b.dataset.obk.indexOf('kalshi.com')>=0)openU(b.dataset.obk);
 }
 function refLive(){
 var px=getPx();
-getJ(px+'/health',8000).then(function(h){$('pxBadge').textContent='Proxy: LIVE';$('pxBadge').className='b bg';$('pxStat').textContent='HTTP 200'+(h.version?' · '+h.version:'')+' · mode='+(h.execution_mode||'paper')+' · demo='+(h.kalshi_use_demo||'true');}).catch(function(e){$('pxBadge').textContent='Proxy: Snapshot';$('pxBadge').className='b ba';$('pxStat').textContent='Offline ('+e.message+') — showing snapshot';});
+getJ(px+'/ops/status',8000).then(function(h){
+  $('pxBadge').textContent='Proxy: LIVE'+(h.version?' '+h.version:'');$('pxBadge').className='b bg';
+  $('pxStat').textContent='HTTP 200'+(h.version?' · '+h.version:'')+' · mode='+(h.execution_mode||'paper')+' · demo='+(h.kalshi_use_demo?'true':'false');
+  var rb=$('rebBadge');if(rb){rb.textContent=h.pm_us_rebate_active?('Rebate: '+(h.pm_us_rebate_days_left!=null?Math.round(h.pm_us_rebate_days_left)+'d left':'ON')):'Rebate: OFF';rb.className='b '+(h.pm_us_rebate_active?'bg':'ba');}
+  var mb=$('mmPersBadge');if(mb){mb.textContent=h.mm_state_ephemeral_tmp?'MM: /tmp':'MM: Persistent';mb.className='b '+(h.mm_state_ephemeral_tmp?'ba':'bg');}
+}).catch(function(e){$('pxBadge').textContent='Proxy: Snapshot';$('pxBadge').className='b ba';$('pxStat').textContent='Offline ('+e.message+') — showing snapshot';});
 getJ(px+'/crypto/spot',8000).then(function(d){var p=d.prices_usd||{},m={BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',XRP:'XRP',DOGE:'Dogecoin',SUI:'Sui',AVAX:'Avalanche',LINK:'Chainlink',ADA:'Cardano'},n=[];SPOT_CHG=d.change_24h_pct||{};Object.keys(m).forEach(function(k){if(p[k]!=null)n.push([k,m[k],+p[k]]);});if(n.length){var prevBtc=SPOT[0]?SPOT[0][2]:n[0][2];SPOT=n;rCr();var cs=$('cCoin');if(cs)cs.innerHTML='';cCrProj();if(n[0]&&prevBtc&&n[0][2]!==prevBtc)logCrSp({w:'15m',c:n[0][0],d:prevBtc,s:n[0][2],o:n[0][2]>=prevBtc?'Hit Target':'Open',t:nowHm()});}}).catch(function(){});
 }
 function go(t){
@@ -2329,6 +2355,26 @@ function runBestVenueRouter(){
 setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;if($('hgSimBtn'))$('hgSimBtn').onclick=runHedgeSim;if($('hgBtBtn'))$('hgBtBtn').onclick=runHedgeBacktest;if($('hgCalcBtn'))$('hgCalcBtn').onclick=runLiveHedgeCalc;if($('hgTkBtn'))$('hgTkBtn').onclick=runTickerHedgeCalc;if($('opClvBtn'))$('opClvBtn').onclick=runClvSnapshot;if($('opClvSyncBtn'))$('opClvSyncBtn').onclick=syncClvToSheet;if($('scanExtBtn'))$('scanExtBtn').onclick=scanExtArbs;if($('evScanBtn'))$('evScanBtn').onclick=runEvScan;if($('evAllBtn'))$('evAllBtn').onclick=runEvAllScan;if($('crEvScanBtn'))$('crEvScanBtn').onclick=runCryptoEvScan;if($('feCheckBtn'))$('feCheckBtn').onclick=runFeeCheck;if($('lsScanBtn'))$('lsScanBtn').onclick=runLongshotFade;if($('rtBtn'))$('rtBtn').onclick=runBestVenueRouter;if($('ldBtn'))$('ldBtn').onclick=runLadderArb;if($('flBtn'))$('flBtn').onclick=runFlowMonitor;if($('cfBtn'))$('cfBtn').onclick=runCalibratedFade;if($('mmSelBtn'))$('mmSelBtn').onclick=runMmSelect;if($('mmAutoBtn'))$('mmAutoBtn').onclick=runMmAutoQuote;if($('mmAutoTickBtn'))$('mmAutoTickBtn').onclick=toggleMmAutoTick;if($('mmQuoteBtn'))$('mmQuoteBtn').onclick=runMmQuote;if($('mmTickBtn'))$('mmTickBtn').onclick=runMmTick;if($('mmStateBtn'))$('mmStateBtn').onclick=runMmState;if($('mmDualBtn'))$('mmDualBtn').onclick=runMmDualCompare;if($('mmSyncBtn'))$('mmSyncBtn').onclick=runMmSync;if($('mmRefBtn'))$('mmRefBtn').onclick=runMmRefCheck;if($('mmResetBtn'))$('mmResetBtn').onclick=runMmReset;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
 }
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
+})();
+
+(function(){
+  var cb=document.getElementById('mmCloseBtn');
+  if(!cb)return;
+  cb.addEventListener('click',function(){
+    var tk=(document.getElementById('mmTk')&&document.getElementById('mmTk').value||'').trim().toUpperCase();
+    var st=document.getElementById('mmStatus');
+    if(!tk){if(st)st.textContent='Enter or click a ticker in Quote Kalshi Ticker first to close.';return;}
+    var px=(typeof getPx==='function')?getPx():'';
+    if(st)st.textContent='Closing paper position for '+tk+' at live mid…';
+    fetch(px+'/mm/paper/close',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:tk})})
+      .then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));return d;});})
+      .then(function(d){
+        var c=d.closed||{};
+        if(st)st.textContent='Closed '+tk+' @ '+(c.exit_yes_cents!=null?c.exit_yes_cents:'—')+'¢ · realized Δ='+(c.realized_delta_cents!=null?c.realized_delta_cents:'0')+'¢';
+        var sb=document.getElementById('mmStateBtn');if(sb)sb.click();
+      })
+      .catch(function(e){if(st)st.textContent='Close failed: '+e.message;});
+  });
 })();
 </script>
 </body>

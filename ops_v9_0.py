@@ -47,7 +47,7 @@ def _best_cents(raw: Any) -> float | None:
     return best
 
 
-FLATLINE_VERSION = "v9.24"
+FLATLINE_VERSION = "v9.25"
 
 _OPS_CLIENT: httpx.AsyncClient | None = None
 _OPS_LIMITS = httpx.Limits(max_keepalive_connections=20, max_connections=50, keepalive_expiry=30.0)
@@ -63,9 +63,16 @@ def _get_ops_client() -> httpx.AsyncClient:
 @router.get("/ops/status")
 async def ops_status() -> dict[str, Any]:
     """Runtime security & execution posture snapshot (never exposes secret values)."""
+    from proxy_upgrades import get_pm_us_rebate_status
     allowed = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
     now = datetime.now(timezone.utc)
     days_left = max(0.0, (PM_REBATE_END - now).total_seconds() / 86400.0)
+    rebate_active, rebate_note = get_pm_us_rebate_status(now)
+    mm_path = os.getenv("MM_STATE_PATH", "/tmp/flatline_mm_state.json").strip() or "/tmp/flatline_mm_state.json"
+    try:
+        pm_maker_mult = max(0.0, min(0.1, float(os.getenv("PM_US_MAKER_FEE_MULT", "0.0").strip())))
+    except ValueError:
+        pm_maker_mult = 0.0
     return {
         "version": FLATLINE_VERSION,
         "execution_mode": os.getenv("EXECUTION_MODE", "paper"),
@@ -74,8 +81,11 @@ async def ops_status() -> dict[str, Any]:
         "allowed_origins_count": len(allowed),
         "sharp_api_configured": bool(os.getenv("SHARP_API_KEY", "").strip()),
         "odds_api_configured": bool(os.getenv("ODDS_API_KEY", "").strip()),
-        "pm_us_rebate_active": now < PM_REBATE_END,
+        "pm_us_rebate_active": rebate_active,
         "pm_us_rebate_days_left": round(days_left, 2),
+        "pm_us_rebate_note": rebate_note,
+        "pm_us_maker_fee_mult": pm_maker_mult,
+        "mm_state_ephemeral_tmp": mm_path.startswith("/tmp/"),
         "timestamp": int(time.time()),
     }
 

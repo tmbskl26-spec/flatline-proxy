@@ -25,8 +25,20 @@ async def _lifespan(_app: FastAPI):
     try:
         yield
     finally:
-        if _shared_client is not None and not _shared_client.is_closed:
-            await _shared_client.aclose()
+        clients = [_shared_client]
+        for mod_name, attr in (
+            ("proxy_upgrades", "_UPGRADES_CLIENT"),
+            ("ops_v9_0", "_OPS_CLIENT"),
+            ("v9_16_mm_desk", "_MM_CLIENT"),
+        ):
+            try:
+                mod = __import__(mod_name)
+                clients.append(getattr(mod, attr, None))
+            except Exception:
+                pass
+        for c in clients:
+            if c is not None and not c.is_closed:
+                await c.aclose()
 
 
 app = FastAPI(title="FlatLine Proxy", lifespan=_lifespan)

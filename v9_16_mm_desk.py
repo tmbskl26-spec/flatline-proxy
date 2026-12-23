@@ -22,10 +22,13 @@ Implements a research-grounded two-sided market-making workflow:
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import os
+import tempfile
 import time
 from collections import deque
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -49,12 +52,99 @@ DEFAULT_MM_SERIES = "KXBTCD,KXETHD,KXSOLD,KXNBAGAME,KXNHLGAME,KXNCAAWBGAME"
 MAX_ACTIVE_MARKETS = 100
 MAX_FILL_HISTORY = 1000
 MAX_SEEN_TRADES_PER_MARKET = 500
+MM_STATE_PATH = os.getenv("MM_STATE_PATH", "/tmp/flatline_mm_state.json").strip() or "/tmp/flatline_mm_state.json"
 
-# Strictly in-memory paper-only state (zero real orders ever sent)
+# Paper-only state with atomic JSON persistence (zero real orders ever sent)
 _MM_QUOTES: dict[str, dict[str, Any]] = {}
 _MM_POSITIONS: dict[str, dict[str, Any]] = {}
 _MM_FILLS: deque[dict[str, Any]] = deque(maxlen=MAX_FILL_HISTORY)
 _MM_SEEN_TRADES: dict[str, deque[str]] = {}
+_MM_STATE_META: dict[str, Any] = {
+    "path": MM_STATE_PATH,
+    "loaded_on_startup": False,
+    "last_saved_ts": None,
+    "last_error": None,
+}
+
+
+def _pm_us_maker_fee_mult() -> float:
+    """Configurable Polymarket US maker fee multiplier (default 0.0)."""
+    raw = os.getenv("PM_US_MAKER_FEE_MULT", "0.0").strip()
+    try:
+        return max(0.0, min(0.1, float(raw)))
+    except ValueError:
+        return 0.0
+
+
+def _save_mm_state() -> bool:
+    """Atomically persist paper MM desk state to MM_STATE_PATH."""
+    path = Path(MM_STATE_PATH)
+    payload = {
+        "saved_at_ts": int(time.time()),
+        "quotes": _MM_QUOTES,
+        "positions": _MM_POSITIONS,
+        "fills": list(_MM_FILLS),
+        "seen_trades": {k: list(v) for k, v in _MM_SEEN_TRADES.items()},
+    }
+    tmp_path: str | None = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".mm_state_", suffix=".tmp", dir=str(path.parent))
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, separators=(",", ":"))
+        os.replace(tmp_path, path)
+        _MM_STATE_META["last_saved_ts"] = payload["saved_at_ts"]
+        _MM_STATE_META["last_error"] = None
+        return True
+    except Exception as exc:
+        _MM_STATE_META["last_error"] = type(exc).__name__
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        return False
+
+
+def _load_mm_state() -> bool:
+    """Load persisted paper MM desk state if present and valid."""
+    path = Path(MM_STATE_PATH)
+    if not path.exists():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return False
+        quotes = data.get("quotes")
+        positions = data.get("positions")
+        fills = data.get("fills")
+        seen = data.get("seen_trades")
+        if isinstance(quotes, dict):
+            _MM_QUOTES.clear()
+            _MM_QUOTES.update(quotes)
+        if isinstance(positions, dict):
+            _MM_POSITIONS.clear()
+            _MM_POSITIONS.update(positions)
+        if isinstance(fills, list):
+            _MM_FILLS.clear()
+            for row in fills[:MAX_FILL_HISTORY]:
+                if isinstance(row, dict):
+                    _MM_FILLS.append(row)
+        if isinstance(seen, dict):
+            _MM_SEEN_TRADES.clear()
+            for k, vals in seen.items():
+                if isinstance(vals, list):
+                    _MM_SEEN_TRADES[str(k)] = deque([str(x) for x in vals], maxlen=MAX_SEEN_TRADES_PER_MARKET)
+        _MM_STATE_META["loaded_on_startup"] = True
+        _MM_STATE_META["last_saved_ts"] = data.get("saved_at_ts")
+        _MM_STATE_META["last_error"] = None
+        return True
+    except Exception as exc:
+        _MM_STATE_META["last_error"] = f"load:{type(exc).__name__}"
+        return False
+
+
+_load_mm_state()
 
 
 class PaperQuoteRequest(BaseModel):
@@ -435,7 +525,8 @@ async def mm_select_candidates(
     reject_counts: dict[str, int] = {}
     prelim: list[dict[str, Any]] = []
 
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+    client = _get_mm_client()
+    if True:
         async def _fetch_series(ser: str) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
             fee_info = await _get_series_fee_info(client, ser)
             try:
@@ -579,10 +670,10 @@ async def mm_paper_quote(req: PaperQuoteRequest) -> dict[str, Any]:
     if tk not in _MM_QUOTES and len(_MM_QUOTES) >= MAX_ACTIVE_MARKETS:
         raise HTTPException(status_code=400, detail=f"Paper desk cap reached ({MAX_ACTIVE_MARKETS} markets).")
 
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        live = await _fetch_live_book_and_flow(client, tk, depth=10, trades_limit=30)
-        series_ticker = str(live["market"].get("series_ticker") or tk.split("-")[0])
-        fee_info = await _get_series_fee_info(client, series_ticker)
+    client = _get_mm_client()
+    live = await _fetch_live_book_and_flow(client, tk, depth=10, trades_limit=30)
+    series_ticker = str(live["market"].get("series_ticker") or tk.split("-")[0])
+    fee_info = await _get_series_fee_info(client, series_ticker)
 
     fm = float(fee_info.get("fee_multiplier") or 1.0)
     has_mf = bool(fee_info.get("has_maker_fee"))
@@ -630,6 +721,7 @@ async def mm_paper_quote(req: PaperQuoteRequest) -> dict[str, Any]:
         "quote": q,
     }
     _MM_QUOTES[tk] = entry
+    _save_mm_state()
     return {
         "execution_mode": "paper",
         "quote_entry": entry,
@@ -654,11 +746,11 @@ async def mm_paper_tick(ticker: str | None = Query(None, description="Optional s
     new_fills: list[dict[str, Any]] = []
     now_ts = int(time.time())
 
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        results = await asyncio.gather(
-            *(_fetch_live_book_and_flow(client, tk, depth=10, trades_limit=40) for tk in targets),
-            return_exceptions=True,
-        )
+    client = _get_mm_client()
+    results = await asyncio.gather(
+        *(_fetch_live_book_and_flow(client, tk, depth=10, trades_limit=40) for tk in targets),
+        return_exceptions=True,
+    )
 
     for tk, res in zip(targets, results):
         if isinstance(res, Exception):
@@ -752,6 +844,7 @@ async def mm_paper_tick(ticker: str | None = Query(None, description="Optional s
         entry["toxicity_status"] = res["toxicity_status"]
         entry["last_tick_ts"] = now_ts
 
+    _save_mm_state()
     return {
         "execution_mode": "paper",
         "ticked": len(targets),
@@ -784,6 +877,13 @@ def _build_desk_snapshot() -> dict[str, Any]:
             "net_pnl_usd": round(total_net_c / 100.0, 4),
             "avg_adverse_drift_cents": avg_drift,
         },
+        "persistence": {
+            "path": _MM_STATE_META["path"],
+            "is_ephemeral_tmp": str(_MM_STATE_META["path"]).startswith("/tmp/"),
+            "loaded_on_startup": bool(_MM_STATE_META["loaded_on_startup"]),
+            "last_saved_ts": _MM_STATE_META["last_saved_ts"],
+            "last_error": _MM_STATE_META["last_error"],
+        },
         "quotes": list(_MM_QUOTES.values()),
         "positions": positions,
         "recent_fills": list(_MM_FILLS)[:50],
@@ -804,11 +904,13 @@ async def mm_paper_reset(req: PaperResetRequest) -> dict[str, Any]:
         _MM_QUOTES.pop(tk, None)
         _MM_POSITIONS.pop(tk, None)
         _MM_SEEN_TRADES.pop(tk, None)
+        _save_mm_state()
         return {"execution_mode": "paper", "removed": tk, "desk": _build_desk_snapshot()}
     _MM_QUOTES.clear()
     _MM_POSITIONS.clear()
     _MM_SEEN_TRADES.clear()
     _MM_FILLS.clear()
+    _save_mm_state()
     return {"execution_mode": "paper", "reset": True, "desk": _build_desk_snapshot()}
 
 
@@ -865,7 +967,8 @@ async def mm_paper_sync() -> dict[str, Any]:
 
     sent = 0
     errors: list[str] = []
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+    client = _get_mm_client()
+    if True:
         for row in rows:
             try:
                 r = await client.post(webhook_url, json=row, follow_redirects=True)
@@ -997,13 +1100,14 @@ async def mm_paper_close(req: PaperCloseRequest) -> dict[str, Any]:
     if exit_px is None:
         exit_px = pos.get("last_mid_cents")
     if exit_px is None:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-            live = await _fetch_live_book_and_flow(client, tk, depth=5, trades_limit=10)
-            exit_px = live["mid_cents"] if live["mid_cents"] is not None else 50.0
+        client = _get_mm_client()
+        live = await _fetch_live_book_and_flow(client, tk, depth=5, trades_limit=10)
+        exit_px = live["mid_cents"] if live["mid_cents"] is not None else 50.0
 
     _MM_QUOTES.pop(tk, None)
     _MM_SEEN_TRADES.pop(tk, None)
     detail = _settle_position(pos, exit_yes_cents=float(exit_px), fee_cents=0.0)
+    _save_mm_state()
     return {
         "execution_mode": "paper",
         "ticker": tk,
@@ -1059,7 +1163,13 @@ def _compare_dual_venue_maker(
         )
 
     k_net_spread = round(k_spread - k_pair_fee, 2) if k_spread is not None else None
-    pm_net_spread = pm_spread  # Polymarket US maker fee = 0.0c
+    pm_maker_mult = _pm_us_maker_fee_mult()
+    pm_pair_fee = 0.0
+    if pm_mid is not None and pm_maker_mult > 0.0:
+        pm_p = max(0.01, min(0.99, pm_mid / 100.0))
+        # Symmetric binary pair fee formula when maker fee multiplier > 0
+        pm_pair_fee = round(pm_maker_mult * (pm_p * (1.0 - pm_p) + (1.0 - pm_p) * pm_p) * 100.0, 2)
+    pm_net_spread = round(pm_spread - pm_pair_fee, 2) if pm_spread is not None else None
 
     # Cross-venue synthetic resting pair: best YES bid + best NO bid across both venues
     best_yes_bid = None
@@ -1103,7 +1213,8 @@ def _compare_dual_venue_maker(
             "yes_bid_cents": pm_yes_bid_cents,
             "yes_ask_cents": pm_yes_ask_cents,
             "spread_cents": pm_spread,
-            "maker_fee_cents_per_pair": 0.0,
+            "maker_fee_mult": pm_maker_mult,
+            "maker_fee_cents_per_pair": pm_pair_fee,
             "net_spread_cents": pm_net_spread,
         },
         "synthetic_cross_venue_pair": {
@@ -1126,16 +1237,16 @@ async def mm_dual_compare(
     tk = kalshi_ticker.strip().upper()
     slug = pm_slug.strip()
 
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        k_task = _fetch_live_book_and_flow(client, tk, depth=5, trades_limit=20)
-        pm_task = client.get(f"https://gateway.polymarket.us/v1/markets/{slug}/bbo")
-        k_res, pm_res = await asyncio.gather(k_task, pm_task, return_exceptions=True)
+    client = _get_mm_client()
+    k_task = _fetch_live_book_and_flow(client, tk, depth=5, trades_limit=20)
+    pm_task = client.get(f"https://gateway.polymarket.us/v1/markets/{slug}/bbo")
+    k_res, pm_res = await asyncio.gather(k_task, pm_task, return_exceptions=True)
 
-        if isinstance(k_res, Exception):
-            raise HTTPException(status_code=404, detail=f"Kalshi market unavailable: {tk}")
+    if isinstance(k_res, Exception):
+        raise HTTPException(status_code=404, detail=f"Kalshi market unavailable: {tk}")
 
-        series_ticker = str(k_res["market"].get("series_ticker") or tk.split("-")[0])
-        fee_info = await _get_series_fee_info(client, series_ticker)
+    series_ticker = str(k_res["market"].get("series_ticker") or tk.split("-")[0])
+    fee_info = await _get_series_fee_info(client, series_ticker)
 
     pm_bid, pm_ask = (None, None)
     pm_ok = False
@@ -1176,7 +1287,7 @@ _MM_LIMITS = httpx.Limits(max_keepalive_connections=20, max_connections=50, keep
 def _get_mm_client() -> httpx.AsyncClient:
     global _MM_CLIENT
     if _MM_CLIENT is None or _MM_CLIENT.is_closed:
-        _MM_CLIENT = httpx.AsyncClient(timeout=HTTP_TIMEOUT, limits=_MM_LIMITS)
+        _MM_CLIENT = httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS, limits=_MM_LIMITS)
     return _MM_CLIENT
 
 
@@ -1263,6 +1374,7 @@ async def mm_references_status() -> dict[str, Any]:
             {"name": "nba_official_injury_pdf", "scope": "NBA official injury & ref assignments"},
             {"name": "nhl_public_api", "scope": "NHL public schedules & box scores"},
         ],
+        "pm_us_maker_fee_mult": _pm_us_maker_fee_mult(),
         "maker_fee_policy": {
             "zero_maker_series": ["KXBTCD", "KXBTC15M", "KXETHD", "KXETH15M", "KXSOLD", "KXSOL15M", "KXNCAAWBGAME", "KXMLBTOTAL", "KXMLBSPREAD", "KXMLBHR"],
             "maker_fee_175_series": ["KXNBAGAME", "KXNBASPREAD", "KXNBATOTAL", "KXWNBAGAME", "KXNFLGAME", "KXNFLSPREAD", "KXNHLGAME", "KXNCAAMBGAME", "KXNCAAFGAME", "KXATPMATCH", "KXWTAMATCH", "KXEPLGAME", "KXUCLGAME", "KXMLBGAME"],

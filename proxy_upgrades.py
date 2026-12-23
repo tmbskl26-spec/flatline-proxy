@@ -61,6 +61,16 @@ KALSHI_USE_DEMO = os.getenv("KALSHI_USE_DEMO", "true").lower() == "true"
 HTTP_TIMEOUT = httpx.Timeout(8.0, connect=4.0)
 HEADERS = {"Accept": "application/json", "User-Agent": "FlatLinePro-Proxy/2.0"}
 
+_UPGRADES_CLIENT: Optional[httpx.AsyncClient] = None
+_UPGRADES_LIMITS = httpx.Limits(max_keepalive_connections=30, max_connections=80, keepalive_expiry=30.0)
+
+
+def _get_upgrades_client() -> httpx.AsyncClient:
+    global _UPGRADES_CLIENT
+    if _UPGRADES_CLIENT is None or _UPGRADES_CLIENT.is_closed:
+        _UPGRADES_CLIENT = httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS, limits=_UPGRADES_LIMITS)
+    return _UPGRADES_CLIENT
+
 # Blocked parlay / multi-leg combo identifiers (strict US/Texas single-market rule)
 BLOCKED_TICKER_PATTERNS = re.compile(
     r"(KXMVECROSSCATEGORY|KXMVE|MULTI|COMBO|PARLAY|SGP|SAME[-_]?GAME)",
@@ -424,7 +434,8 @@ async def _evaluate_book_check(req: BookCheckRequest) -> dict[str, Any]:
     results: dict[str, Any] = {}
     errors: dict[str, str] = {}
 
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+    client = _get_upgrades_client()
+    if True:
         tasks: dict[str, Any] = {}
         if req.polymarket_slug:
             tasks["polymarket_us"] = fetch_polymarket_us_book(client, req.polymarket_slug)
@@ -948,7 +959,8 @@ async def scan_arbs(
     ka_by_cat: dict[str, dict[str, dict[str, Any]]] = {c: {} for c in target_cats}
     errors: dict[str, str] = {}
 
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+    client = _get_upgrades_client()
+    if True:
         # 1) Polymarket US: fetch open events (with nested markets) + high-volume open markets
         pm_ev_task = client.get(
             f"{POLYMARKET_US_BASE}/events",
@@ -1548,7 +1560,8 @@ async def _fetch_odds_api_quotes(sport_key: str, event_query: Optional[str]) -> 
         "oddsFormat": "american",
         "bookmakers": "pinnacle,draftkings,fanduel",
     }
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+    client = _get_upgrades_client()
+    if True:
         resp = await client.get(url, params=params)
         if resp.status_code != 200:
             return []
@@ -1687,7 +1700,8 @@ async def espn_injuries(
         )
 
     url = f"{ESPN_BASE}/{path}/injuries"
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+    client = _get_upgrades_client()
+    if True:
         resp = await client.get(url)
         if resp.status_code != 200:
             raise HTTPException(status_code=502, detail=f"ESPN injuries endpoint returned HTTP {resp.status_code}")
@@ -1788,7 +1802,8 @@ async def _send_alert_webhook(webhook_url: str, triggered: list[dict[str, Any]])
     else:
         payload = {"title": "FlatLine Pro Alert", "message": summary_text, "alerts": triggered[:10]}
 
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+    client = _get_upgrades_client()
+    if True:
         resp = await client.post(webhook_url, json=payload)
         return {"sent": resp.status_code < 300, "status_code": resp.status_code}
 
@@ -1997,7 +2012,8 @@ async def get_catalysts(
     headlines: list[dict[str, Any]] = []
     seen_titles: set[str] = set()
 
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+    client = _get_upgrades_client()
+    if True:
         responses = await asyncio.gather(
             *[client.get(url) for _, url in feeds],
             return_exceptions=True,
@@ -2067,7 +2083,8 @@ async def _fetch_sharpapi_odds(sport: Optional[str] = None, limit: int = 25) -> 
 
     req_headers = {**HEADERS, "X-API-Key": api_key}
     try:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        client = _get_upgrades_client()
+        if True:
             resp = await client.get(f"{SHARP_API_BASE}/odds", params=params, headers=req_headers)
         if resp.status_code == 429:
             return {"ok": False, "configured": True, "odds": [], "note": "SharpAPI rate limit (429); fallback active."}
@@ -2366,7 +2383,8 @@ async def get_player_props(
     errors: dict[str, str] = {}
     props: list[dict[str, Any]] = []
 
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+    client = _get_upgrades_client()
+    if True:
         # Cross-check live ESPN injury flags per league in parallel
         inj_maps_list = await asyncio.gather(*[_get_espn_injury_map(client, sp) for sp in target_sports])
         inj_maps = dict(zip(target_sports, inj_maps_list))
@@ -2511,7 +2529,8 @@ async def sports_inventory() -> dict[str, Any]:
     pm_markets_count = 0
 
     ka_sem = asyncio.Semaphore(2)
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+    client = _get_upgrades_client()
+    if True:
         # Fetch all 4 Polymarket US event pages and all Kalshi counts concurrently
         async def _fetch_pm_page(offset: int) -> tuple[int, Any]:
             try:
@@ -2644,7 +2663,8 @@ async def get_extended_arbs(include_leaders: bool = Query(True)) -> dict[str, An
     ka_spreads_totals: list[dict[str, Any]] = []
     ka_leaders: list[dict[str, Any]] = []
 
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
+    client = _get_upgrades_client()
+    if True:
         # 1) Polymarket US open sports markets (asc/tsc spreads+totals, aachc season leaders)
         seen_pm: set[str] = set()
         for offset in range(0, 600, 200):
