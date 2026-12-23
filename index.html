@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v9.11 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v9.12 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -155,7 +155,7 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="panel">
 <div class="btw">
 <div><h3>v9.4 In-Game Dip Hedging Strategy Simulator &amp; Live Hedge Calc</h3><div class="mut">Compare 5 strategies across full-game dips: Hold, Equal-Profit Lock, Free-Roll, Stop-Loss &amp; 50/50 Ladder (<span class="mono">/simulate/hedge-strategies</span> · <span class="mono">/backtest/hedge-strategies</span> · <span class="mono">/hedge/live-calc</span>)</div></div>
-<div class="row"><button class="btn bp bsm" id="hgSimBtn" type="button">Simulate 5 Strategies</button><button class="btn bsm" id="hgBtBtn" type="button">Backtest Real Games</button><button class="btn btg bsm" id="hgCalcBtn" type="button">Live Hedge Calc</button></div>
+<div class="row"><button class="btn bp bsm" id="hgSimBtn" type="button">Simulate 5 Strategies</button><button class="btn bsm" id="hgBtBtn" type="button">Backtest Real Games</button><button class="btn btg bsm" id="hgCalcBtn" type="button">Live Hedge Calc</button><button class="btn bsm" id="hgTkBtn" type="button">Ticker Hedge</button></div>
 </div>
 <div class="grid g4" style="margin-top:8px">
 <div class="row" style="gap:4px"><select class="inp" id="hgMode" style="flex:1" title="Entry mode"><option value="dip">Dip Entry</option><option value="pregame">Pre-Game</option></select><select class="inp" id="hgVen" style="flex:1" title="Venue"><option value="kalshi">Kalshi</option><option value="polymarket_us">Poly US</option></select></div>
@@ -163,7 +163,8 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="row" style="gap:4px"><input class="inp" id="hgPre" type="number" value="58" min="10" max="90" style="flex:1" title="Entry / Pre-game ¢"><input class="inp" id="hgDip" type="number" value="10" min="2" max="35" style="flex:1" title="Dip ¢"></div>
 <div class="row" style="gap:4px"><input class="inp" id="hgSl" type="number" value="12" min="0" max="50" style="flex:1" title="Stop-Loss ¢"><input class="inp" id="hgStk" type="number" value="25" min="1" max="500" style="flex:1" title="Stake $"></div>
 </div>
-<div class="mut mono" id="hgStatus" style="margin-top:6px">Params: Mode/Venue · Hedge Trigger +¢ / Current ¢ · Entry ¢ / Dip ¢ · SL ¢ / Stake $. Uses fee toggle from panel above.</div>
+<div class="row" style="margin-top:6px;gap:6px"><input class="inp mono" id="hgTk" value="KXNBAGAME-26DEC25DENGSW-GSW" placeholder="Kalshi ticker for live orderbook hedge" style="flex:1;min-width:220px;font-size:11px"><select class="inp" id="hgSide" style="width:90px;font-size:12px" title="Your existing side"><option value="yes">Hold YES</option><option value="no">Hold NO</option></select></div>
+<div class="mut mono" id="hgStatus" style="margin-top:6px">Params: Mode/Venue · Hedge Trigger +¢ / Current ¢ · Entry ¢ / Dip ¢ · SL ¢ / Stake $. Uses fee toggle from panel above. Ticker Hedge pulls live Kalshi v2 book depth.</div>
 <div id="hgOut" style="margin-top:8px"></div>
 </div>
 <div class="panel">
@@ -229,11 +230,12 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="panel">
 <div class="btw">
 <div><h3>Cross-Venue /arbs Auto-Matcher</h3><div class="mut">Server-side Kalshi v2 ↔ Polymarket US fee-adjusted arb &amp; low-hold scan (<span class="mono">GET /arbs</span>)</div></div>
-<button class="btn bp bsm" id="scanArbsBtn" type="button">Scan /arbs</button>
+<div class="row"><button class="btn bp bsm" id="scanArbsBtn" type="button">Scan /arbs</button><button class="btn bsm" id="scanExtBtn" type="button">Extended Scan</button></div>
 </div>
-<div class="mut mono" id="arbsStatus" style="margin-top:6px">Click Scan /arbs to query your Azure proxy.</div>
+<div class="mut mono" id="arbsStatus" style="margin-top:6px">Click Scan /arbs to query your Azure proxy, or Extended Scan for spreads/totals &amp; season leaders.</div>
 <div id="arbsMeta" style="margin-top:8px"></div>
 <div id="arbsList" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div>
+<div id="arbsExtOut" style="margin-top:8px"></div>
 </div>
 <div class="grid g2">
 <div class="panel">
@@ -432,7 +434,7 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="panel">
 <div class="btw">
 <div><h3>v9.2 Ops, Security, Risk Guard &amp; 1-Click Card Grader</h3><div class="mut">Live <span class="mono">/ops/status</span> · <span class="mono">/ops/watch</span> · <span class="mono">/ops/grade-card</span> · <span class="mono">/ops/risk-check</span> · <span class="mono">/ops/grader/score</span></div></div>
-<div class="row" style="gap:4px"><button class="btn bsm" id="opStatBtn" type="button">Check Posture</button><button class="btn bp bsm" id="opWatchBtn" type="button">Refresh Card</button><label class="mut" style="font-size:11px;display:flex;align-items:center;gap:3px;cursor:pointer"><input type="checkbox" id="opAutoChk"> 30s Auto</label><button class="btn bsm" id="opRiskBtn" type="button">Risk Guard</button><button class="btn btg bsm" id="opGradeBtn" type="button">Grade Card</button><button class="btn bsm" id="opGrdBtn" type="button">Fetch Scores</button></div>
+<div class="row" style="gap:4px"><button class="btn bsm" id="opStatBtn" type="button">Check Posture</button><button class="btn bp bsm" id="opWatchBtn" type="button">Refresh Card</button><label class="mut" style="font-size:11px;display:flex;align-items:center;gap:3px;cursor:pointer"><input type="checkbox" id="opAutoChk"> 30s Auto</label><button class="btn bsm" id="opRiskBtn" type="button">Risk Guard</button><button class="btn btg bsm" id="opGradeBtn" type="button">Grade Card</button><button class="btn bsm" id="opClvBtn" type="button">CLV Snapshot</button><button class="btn bsm" id="opGrdBtn" type="button">Fetch Scores</button></div>
 </div>
 <div class="grid g4" id="opStatOut" style="margin-top:8px"></div>
 <div class="row" style="margin-top:8px">
@@ -440,7 +442,7 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <select class="inp" id="opSport" style="width:90px"><option value="nba">NBA</option><option value="nhl">NHL</option><option value="nfl">NFL</option><option value="cbb">CBB</option><option value="cfb">CFB</option></select>
 <input class="inp" id="opDate" style="width:128px" value="2026-12-21" placeholder="YYYY-MM-DD">
 </div>
-<div class="row" style="margin-top:6px"><input class="inp mono" id="opPosInp" style="flex:1;min-width:220px;font-size:10.5px" value="KXNBAGAME-26DEC21CHIMIA-MIA:yes:73:12,KXNHLGAME-26DEC21CARVGK-CAR:yes:61:10,KXNBAGAME-26DEC21PHICHA-PHI:yes:54:10,KXBTCD-26DEC2117-T44999.99:yes:63:8,KXNBAREBPROT-26DEC21INDLAL-LALWKESSLER14-8:yes:80:10,KXNBAASTPROT-26DEC21PHICHA-PHIVEDGECOMBE77-6:yes:21:5" title="TICKER:SIDE:ENTRY_C:STAKE_USD"></div><div id="opRiskOut" style="margin-top:8px"></div><div id="opGradeOut" style="margin-top:8px"></div><div id="opWatchOut" style="margin-top:8px"></div>
+<div class="row" style="margin-top:6px"><input class="inp mono" id="opPosInp" style="flex:1;min-width:220px;font-size:10.5px" value="KXNBAGAME-26DEC21CHIMIA-MIA:yes:73:12,KXNHLGAME-26DEC21CARVGK-CAR:yes:61:10,KXNBAGAME-26DEC21PHICHA-PHI:yes:54:10,KXBTCD-26DEC2117-T44999.99:yes:63:8,KXNBAREBPROT-26DEC21INDLAL-LALWKESSLER14-8:yes:80:10,KXNBAASTPROT-26DEC21PHICHA-PHIVEDGECOMBE77-6:yes:21:5" title="TICKER:SIDE:ENTRY_C:STAKE_USD"></div><div id="opRiskOut" style="margin-top:8px"></div><div id="opGradeOut" style="margin-top:8px"></div><div id="opClvOut" style="margin-top:8px"></div><div id="opWatchOut" style="margin-top:8px"></div>
 <div id="opGrdOut" style="margin-top:8px"></div>
 </div>
 <div class="panel">
@@ -1851,6 +1853,56 @@ function runHedgeBacktest(){
     if(out)out.innerHTML='<div class="tw"><table><thead><tr><th>Strategy</th><th class="tr">Net P/L</th><th class="tr">EV/Trade</th><th class="tr">ROI %</th><th class="tr">Win %</th><th class="tr">Max DD</th><th class="tr">Sharpe</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
   }).catch(function(e){if(st)st.textContent='Hedge backtest unavailable ('+(e&&e.message||'error')+').';});
 }
+function runTickerHedgeCalc(){
+  var tk=($('hgTk')&&$('hgTk').value||'').trim().toUpperCase();
+  var side=($('hgSide')&&$('hgSide').value)||'yes';
+  var ent=Math.max(1,Math.min(99,+($('hgPre')&&$('hgPre').value)||58));
+  var stk=Math.max(1,Math.min(1000,+($('hgStk')&&$('hgStk').value)||25));
+  var fee=($('gdFee')&&$('gdFee').value)||'maker';
+  var st=$('hgStatus'),out=$('hgOut');
+  if(!tk){if(st)st.textContent='Enter a Kalshi ticker for live orderbook hedge.';return;}
+  if(st)st.textContent='Fetching live Kalshi v2 orderbook depth for '+tk+'…';if(out)out.innerHTML='';
+  var qs='ticker='+encodeURIComponent(tk)+'&entry_cents='+ent+'&stake_usd='+stk+'&side='+side+'&fee_mode='+fee;
+  getJ(getPx()+'/hedge/live-calc-ticker?'+qs,15000).then(function(d){
+    if(!d||!d.ok){if(st)st.textContent='Ticker hedge failed: '+((d&&d.error)||'no data');return;}
+    var b=d.live_book||{},p=d.position||{};
+    var warn=b.depth_warning?' <span class="b ba">THIN DEPTH</span>':' <span class="b bg">DEPTH OK</span>';
+    if(st)st.innerHTML='<strong>'+esc(d.ticker)+'</strong> · Hold '+esc(String(d.your_side||'').toUpperCase())+' '+p.entry_cents+'¢ → Hedge '+esc(String(d.hedge_side||'').toUpperCase())+' @ '+b.opp_exec_cents+'¢ ('+b.opp_top_depth_contracts+' ctr top)'+warn;
+    var rows=(d.strategies||[]).map(function(s){return '<tr><td><strong>'+esc(s.name)+'</strong></td><td class="tr mono">'+s.hedge_contracts+' ctr</td><td class="tr mono">$'+Number(s.hedge_cost_usd||0).toFixed(2)+'</td><td class="tr mono">$'+Number(s.hedge_fee_usd||0).toFixed(2)+'</td><td class="tr mono '+(s.pnl_if_win_usd>=0?'pos':'neg')+'">'+(s.pnl_if_win_usd>=0?'+':'')+'$'+Number(s.pnl_if_win_usd||0).toFixed(2)+'</td><td class="tr mono '+(s.pnl_if_loss_usd>=0?'pos':'neg')+'">'+(s.pnl_if_loss_usd>=0?'+':'')+'$'+Number(s.pnl_if_loss_usd||0).toFixed(2)+'</td></tr>';}).join('');
+    if(out)out.innerHTML='<div class="tw"><table><thead><tr><th>Hedge Option ('+esc(d.fee_mode.toUpperCase())+')</th><th class="tr">Buy '+esc(String(d.hedge_side||'').toUpperCase())+'</th><th class="tr">Cost</th><th class="tr">Fee</th><th class="tr">If Win</th><th class="tr">If Loss</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+  }).catch(function(e){if(st)st.textContent='Ticker hedge unavailable ('+(e&&e.message||'error')+').';});
+}
+function runClvSnapshot(){
+  var raw=($('opPosInp')&&$('opPosInp').value||'').trim(),el=$('opClvOut');
+  if(!el)return;
+  if(!raw){el.innerHTML='<div class="sub warn">Enter TICKER:SIDE:ENTRY_C:STAKE_USD pairs above first.</div>';return;}
+  var reqs=raw.split(',').map(function(item){var ps=item.trim().split(':');if(!ps[0])return '';return ps.length>=3?(ps[0].trim()+':'+ps[2].trim()):ps[0].trim();}).filter(Boolean).join(',');
+  if(!reqs){el.innerHTML='<div class="sub warn">No valid tickers parsed.</div>';return;}
+  el.innerHTML='<div class="mut mono" style="font-size:11px">Snapshotting live Kalshi v2 CLV &amp; mid prices…</div>';
+  getJ(getPx()+'/scanner/clv-snapshot?tickers='+encodeURIComponent(reqs),15000).then(function(d){
+    if(!d||!d.ok){el.innerHTML='<div class="sub warn">CLV snapshot error: '+esc((d&&d.error)||'no data')+'</div>';return;}
+    var rows=(d.snapshots||[]).map(function(s){
+      if(!s.ok)return '<tr><td class="mono">'+esc(s.ticker)+'</td><td colspan="5" class="warn">'+esc(s.error||'err')+'</td></tr>';
+      var cv=s.clv_cents!=null?((s.clv_cents>=0?'+':'')+s.clv_cents+'¢ ('+(s.clv_pct>=0?'+':'')+s.clv_pct+'%)'):'—';
+      var cCls=s.clv_cents>0?'pos':(s.clv_cents<0?'neg':'mut');
+      return '<tr><td class="mono" style="font-size:10.5px">'+esc(s.ticker)+'</td><td class="tr mono">'+(s.yes_bid_cents!=null?s.yes_bid_cents+'¢':'—')+' / '+(s.yes_ask_cents!=null?s.yes_ask_cents+'¢':'—')+'</td><td class="tr mono acc">'+(s.mid_cents!=null?s.mid_cents+'¢':'—')+'</td><td class="tr mono">'+(s.entry_cents!=null?s.entry_cents+'¢':'—')+'</td><td class="tr mono '+cCls+'">'+cv+'</td><td><span class="b '+(s.result?'bg':'bc')+'">'+esc(s.result||s.status||'open')+'</span></td></tr>';
+    }).join('');
+    el.innerHTML='<div class="sub"><div class="btw" style="margin-bottom:5px"><strong>Live CLV Snapshot ('+(d.count||0)+' tickers)</strong><span class="mut mono" style="font-size:10.5px">GET /scanner/clv-snapshot</span></div><div class="tw"><table><thead><tr><th>Ticker</th><th class="tr">Bid / Ask</th><th class="tr">Mid</th><th class="tr">Entry</th><th class="tr">CLV ¢ / %</th><th>Status</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
+  }).catch(function(e){el.innerHTML='<div class="sub warn">CLV snapshot unavailable ('+(e&&e.message||'error')+').</div>';});
+}
+function scanExtArbs(){
+  var el=$('arbsExtOut'),st=$('arbsStatus');
+  if(!el)return;
+  if(st)st.textContent='Scanning Kalshi v2 & Polymarket US spreads, totals & season leaders…';
+  el.innerHTML='<div class="mut mono" style="font-size:11px">Querying GET /arbs/extended…</div>';
+  getJ(getPx()+'/arbs/extended?include_leaders=true',25000).then(function(d){
+    var sc=d.scanned||{},sp=d.spread_total_candidates||[],ld=d.leader_candidates||[];
+    if(st)st.textContent='Extended scan: '+sp.length+' spread/total pair(s) + '+ld.length+' leader pair(s)'+(d.cached?' (cached)':' · live');
+    var mkRow=function(x){return '<tr><td><span class="b bc" style="font-size:9px">'+esc(x.kind==='season_leader'?'LEADER':'S/T')+'</span> <strong>'+esc(x.kalshi_title)+'</strong><div class="mut mono" style="font-size:10px">'+esc(x.kalshi_ticker)+'</div></td><td class="mono" style="font-size:10px">'+esc(x.polymarket_slug)+'</td><td class="mut" style="font-size:10px">'+esc((x.shared_tokens||[]).join(', '))+'</td></tr>';};
+    var rows=sp.slice(0,12).concat(ld.slice(0,12)).map(mkRow).join('');
+    el.innerHTML='<div class="sub"><div class="btw" style="margin-bottom:5px"><strong>Extended Spreads/Totals &amp; Leaders</strong><span class="mut mono" style="font-size:10.5px">K S/T '+fmtN(sc.kalshi_spreads_totals||0)+' · PM S/T '+fmtN(sc.pm_spreads_totals||0)+' · K Ldr '+fmtN(sc.kalshi_leaders||0)+' · PM Ldr '+fmtN(sc.pm_leaders||0)+'</span></div>'+(rows?'<div class="tw"><table><thead><tr><th>Kalshi Contract</th><th>Polymarket US Slug</th><th>Shared Tokens</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<div class="mut" style="font-size:11px">No matching extended pairs found right now.</div>')+'</div>';
+  }).catch(function(e){el.innerHTML='<div class="sub warn">Extended scan unavailable ('+(e&&e.message||'error')+').</div>';});
+}
 function runLiveHedgeCalc(){
   var ent=Math.max(1,Math.min(99,+($('hgPre')&&$('hgPre').value)||58));
   var cur=Math.max(1,Math.min(99,+($('hgCur')&&$('hgCur').value)||68));
@@ -1965,7 +2017,7 @@ function runBestVenueRouter(){
     out.innerHTML=html;
   }).catch(function(e){if(st)st.textContent='Router unavailable ('+(e&&e.message||'error')+').';});
 }
-setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;if($('hgSimBtn'))$('hgSimBtn').onclick=runHedgeSim;if($('hgBtBtn'))$('hgBtBtn').onclick=runHedgeBacktest;if($('hgCalcBtn'))$('hgCalcBtn').onclick=runLiveHedgeCalc;if($('evScanBtn'))$('evScanBtn').onclick=runEvScan;if($('evAllBtn'))$('evAllBtn').onclick=runEvAllScan;if($('crEvScanBtn'))$('crEvScanBtn').onclick=runCryptoEvScan;if($('feCheckBtn'))$('feCheckBtn').onclick=runFeeCheck;if($('lsScanBtn'))$('lsScanBtn').onclick=runLongshotFade;if($('rtBtn'))$('rtBtn').onclick=runBestVenueRouter;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
+setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;if($('hgSimBtn'))$('hgSimBtn').onclick=runHedgeSim;if($('hgBtBtn'))$('hgBtBtn').onclick=runHedgeBacktest;if($('hgCalcBtn'))$('hgCalcBtn').onclick=runLiveHedgeCalc;if($('hgTkBtn'))$('hgTkBtn').onclick=runTickerHedgeCalc;if($('opClvBtn'))$('opClvBtn').onclick=runClvSnapshot;if($('scanExtBtn'))$('scanExtBtn').onclick=scanExtArbs;if($('evScanBtn'))$('evScanBtn').onclick=runEvScan;if($('evAllBtn'))$('evAllBtn').onclick=runEvAllScan;if($('crEvScanBtn'))$('crEvScanBtn').onclick=runCryptoEvScan;if($('feCheckBtn'))$('feCheckBtn').onclick=runFeeCheck;if($('lsScanBtn'))$('lsScanBtn').onclick=runLongshotFade;if($('rtBtn'))$('rtBtn').onclick=runBestVenueRouter;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
 }
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
 })();
