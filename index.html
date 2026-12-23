@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v9.19 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v9.20 — Two-Sided Priority Edge Board</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -204,11 +204,11 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 </div>
 <div class="panel">
 <div class="btw">
-<div><h3>v9.16 Paper Market-Maker Desk</h3><div class="mut">Play the house: two-sided maker selection, inventory skew, live-print fill simulation &amp; toxicity auto-pause (<span class="mono">PAPER ONLY · GET /mm/select</span> · <span class="mono">POST /mm/paper/quote</span> · <span class="mono">/tick</span> · <span class="mono">/state</span>)</div></div>
-<div class="row"><button class="btn bp bsm" id="mmSelBtn" type="button">Rank Makers</button><button class="btn btg bsm" id="mmAutoBtn" type="button">Auto-Quote Top 3</button><button class="btn bsm" id="mmQuoteBtn" type="button">Quote Ticker</button><button class="btn bsm" id="mmTickBtn" type="button">Tick Fills</button><button class="btn bsm" id="mmAutoTickBtn" type="button">Auto-Tick: OFF</button><button class="btn bsm" id="mmStateBtn" type="button">Desk State</button><button class="btn bsm" id="mmDualBtn" type="button">Compare PM US</button><button class="btn bsm" id="mmSyncBtn" type="button">Sync Sheet</button><button class="btn bsm" id="mmResetBtn" type="button">Reset</button></div>
+<div><h3>v9.20 Paper Market-Maker Desk</h3><div class="mut">Play the house: two-sided maker selection, inventory skew, live-print fill simulation &amp; toxicity auto-pause (<span class="mono">PAPER ONLY · GET /mm/select</span> · <span class="mono">POST /mm/paper/quote</span> · <span class="mono">/tick</span> · <span class="mono">/state</span>)</div></div>
+<div class="row"><button class="btn bp bsm" id="mmSelBtn" type="button">Rank Makers</button><button class="btn btg bsm" id="mmAutoBtn" type="button">Auto-Quote Top 3</button><button class="btn bsm" id="mmQuoteBtn" type="button">Quote Ticker</button><button class="btn bsm" id="mmTickBtn" type="button">Tick Fills</button><button class="btn bsm" id="mmAutoTickBtn" type="button">Auto-Tick: OFF</button><button class="btn bsm" id="mmStateBtn" type="button">Desk State</button><button class="btn bsm" id="mmDualBtn" type="button">Compare PM US</button><button class="btn bsm" id="mmSyncBtn" type="button">Sync Sheet</button><button class="btn bsm" id="mmRefBtn" type="button">Ref Check</button><button class="btn bsm" id="mmResetBtn" type="button">Reset</button></div>
 </div>
 <div class="fg" style="margin-top:8px">
-<div class="f"><label>Series to Rank</label><input id="mmSer" value="KXBTCD,KXETHD,KXSOLD,KXNBAGAME,KXNHLGAME" placeholder="KXBTCD,KXETHD,..."></div>
+<div class="f"><label>Series to Rank</label><input id="mmSer" value="KXBTCD,KXETHD,KXSOLD,KXNBAGAME,KXNHLGAME,KXNCAAWBGAME" placeholder="KXBTCD,KXETHD,..."></div>
 <div class="f"><label>Quote Kalshi Ticker</label><input id="mmTk" placeholder="Click Rank Makers or enter ticker"></div>
 <div class="f"><label>PM US Slug (for Dual Compare)</label><input id="mmPmSlug" placeholder="e.g. aec-nba-orl-atl-2026-12-19"></div>
 <div class="f"><label>Size / Half-Spread ¢</label><input id="mmSz" value="5" placeholder="5" style="width:60px;display:inline-block"> <input id="mmHs" value="3" placeholder="3" style="width:60px;display:inline-block"></div>
@@ -2076,15 +2076,15 @@ function _renderMmDesk(d,st,out){
 }
 function runMmSelect(){
   var px=(typeof getPx==='function'?getPx():'');if(!px){var a=$('mmStatus');if(a)a.textContent='Proxy URL not set.';return;}
-  var ser=(($('mmSer')&&$('mmSer').value)||'KXBTCD,KXETHD,KXSOLD,KXNBAGAME,KXNHLGAME').trim().toUpperCase();
+  var ser=(($('mmSer')&&$('mmSer').value)||'KXBTCD,KXETHD,KXSOLD,KXNBAGAME,KXNHLGAME,KXNCAAWBGAME').trim().toUpperCase();
   var st=$('mmStatus'),out=$('mmOut');if(st)st.textContent='Scoring Kalshi v2 single markets for maker safety...';
   getJ(px+'/mm/select?series='+encodeURIComponent(ser)+'&top_live_check=12',20000).then(function(d){
     var cs=d.candidates||[];
     if(st)st.textContent='MM Selector: '+cs.length+' eligible (of '+((d.eligible_count||cs.length))+') · rejected: '+JSON.stringify(d.reject_counts||{});
     if(!out)return;
     if(!cs.length){out.innerHTML='<div class="mut mono">No markets passed all 5 maker safety gates right now.</div>';return;}
-    out.innerHTML='<div class="tw"><table><thead><tr><th>Ticker</th><th class="tr">Score</th><th class="tr">Spread</th><th class="tr">Vol</th><th class="tr">Tox</th><th>Suggested Quote</th></tr></thead><tbody>'+
-      cs.slice(0,15).map(function(c){var sq=c.suggested_quote||{};return '<tr><td class="mono"><a href="#" data-tk="'+esc(c.ticker)+'" onclick="var i=document.getElementById(String.fromCharCode(109,109,84,107));if(i)i.value=this.getAttribute(String.fromCharCode(100,97,116,97,45,116,107));return false;">'+esc(c.ticker)+'</a></td><td class="tr mono acc">'+esc(c.score)+'</td><td class="tr mono">'+esc(c.spread_cents)+'¢</td><td class="tr mono">'+esc(c.volume)+'</td><td class="mono '+(c.toxicity_status==='PAUSE'?'neg':c.toxicity_status==='WIDEN'?'warn':'pos')+'">'+esc(c.toxicity_status||'UNCHECKED')+'</td><td class="mono">'+(sq.yes_bid_cents!=null?(esc(sq.yes_bid_cents)+'¢Y / '+esc(sq.no_bid_cents)+'¢N ('+esc(sq.net_pair_spread_cents)+'¢ net)'):'—')+'</td></tr>';}).join('')+
+    out.innerHTML='<div class="tw"><table><thead><tr><th>Ticker</th><th class="tr">Fee</th><th class="tr">Score</th><th class="tr">Spread</th><th class="tr">Vol</th><th class="tr">Tox</th><th>Suggested Quote</th></tr></thead><tbody>'+
+      cs.slice(0,15).map(function(c){var sq=c.suggested_quote||{};var isMf=c.maker_fee_tier==='MAKER_FEE_175'||!!c.has_maker_fee;var fBadge=isMf?'<span class="mono warn">M-FEE</span>':'<span class="mono pos">$0 M</span>';return '<tr><td class="mono"><a href="#" data-tk="'+esc(c.ticker)+'" onclick="var i=document.getElementById(String.fromCharCode(109,109,84,107));if(i)i.value=this.getAttribute(String.fromCharCode(100,97,116,97,45,116,107));return false;">'+esc(c.ticker)+'</a></td><td class="tr">'+fBadge+'</td><td class="tr mono acc">'+esc(c.score)+'</td><td class="tr mono">'+esc(c.spread_cents)+'¢</td><td class="tr mono">'+esc(c.volume)+'</td><td class="mono '+(c.toxicity_status==='PAUSE'?'neg':c.toxicity_status==='WIDEN'?'warn':'pos')+'">'+esc(c.toxicity_status||'UNCHECKED')+'</td><td class="mono">'+(sq.yes_bid_cents!=null?(esc(sq.yes_bid_cents)+'¢Y / '+esc(sq.no_bid_cents)+'¢N ('+esc(sq.net_pair_spread_cents)+'¢ net)'):'—')+'</td></tr>';}).join('')+
       '</tbody></table></div>';
   }).catch(function(e){if(st)st.textContent='MM select failed: '+(e&&e.message||e);});
 }
@@ -2107,9 +2107,24 @@ function runMmState(){
   getJ(px+'/mm/paper/state',10000).then(function(d){_renderMmDesk(d,$('mmStatus'),$('mmOut'));}).catch(function(e){if($('mmStatus'))$('mmStatus').textContent='State failed: '+(e&&e.message||e);});
 }
 var _mmTickTimer=null;
+function runMmRefCheck(){
+  var px=(typeof getPx==='function'?getPx():'');if(!px){var a=$('mmStatus');if(a)a.textContent='Proxy URL not set.';return;}
+  var st=$('mmStatus'),out=$('mmOut');if(st)st.textContent='Checking v9.20 reference feeds & Deribit DVOL...';
+  Promise.all([
+    fetch(px+'/mm/references/status').then(function(r){if(!r.ok)throw new Error('Status HTTP '+r.status);return r.json();}),
+    fetch(px+'/mm/references/crypto-vol').then(function(r){if(!r.ok)throw new Error('DVOL HTTP '+r.status);return r.json();})
+  ]).then(function(arr){
+    var sr=arr[0]||{},dv=(arr[1]&&arr[1].indices)||{};
+    var ks=sr.configured_keys||{};
+    var kHtml=Object.keys(ks).map(function(k){return '<span class="mono '+(ks[k]?'pos':'mut')+'">'+esc(k)+': '+(ks[k]?'SET':'—')+'</span>';}).join(' · ');
+    var dHtml=['BTC','ETH'].map(function(c){var x=dv[c]||{};return c+' DVOL: '+(x.ok?('<b>'+esc(x.dvol)+'</b> ('+(x.change_2h_pts>=0?'+':'')+esc(x.change_2h_pts)+' 2h)'):esc(x.error||'n/a'));}).join(' · ');
+    if(st)st.textContent='Ref Check OK · Zero-key DVOL + key status loaded';
+    if(out)out.innerHTML='<div style="padding:8px 0"><div class="mono" style="margin-bottom:6px">'+dHtml+'</div><div style="font-size:12px">'+kHtml+'</div></div>';
+  }).catch(function(e){if(st)st.textContent='Ref check failed: '+(e&&e.message||e);});
+}
 function runMmAutoQuote(){
   var px=(typeof getPx==='function'?getPx():'');if(!px)return;
-  var ser=(($('mmSer')&&$('mmSer').value)||'KXBTCD,KXETHD,KXSOLD,KXNBAGAME,KXNHLGAME').trim().toUpperCase();
+  var ser=(($('mmSer')&&$('mmSer').value)||'KXBTCD,KXETHD,KXSOLD,KXNBAGAME,KXNHLGAME,KXNCAAWBGAME').trim().toUpperCase();
   var sz=+(($('mmSz')&&$('mmSz').value)||5)||5;
   var st=$('mmStatus'),out=$('mmOut');if(st)st.textContent='Auto-quoting top 3 SAFE Kalshi v2 single markets...';
   fetch(px+'/mm/paper/auto-quote',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({series:ser,top_n:3,size:sz})}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}).then(function(d){_renderMmDesk(d.desk||{},st,out);if(st)st.textContent+=' · Auto-quoted '+(d.quoted_count||0)+'/'+(d.safe_candidates_found||0)+' SAFE';}).catch(function(e){if(st)st.textContent='Auto-quote failed: '+(e&&e.message||e);});
@@ -2219,7 +2234,7 @@ function runBestVenueRouter(){
     out.innerHTML=html;
   }).catch(function(e){if(st)st.textContent='Router unavailable ('+(e&&e.message||'error')+').';});
 }
-setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;if($('hgSimBtn'))$('hgSimBtn').onclick=runHedgeSim;if($('hgBtBtn'))$('hgBtBtn').onclick=runHedgeBacktest;if($('hgCalcBtn'))$('hgCalcBtn').onclick=runLiveHedgeCalc;if($('hgTkBtn'))$('hgTkBtn').onclick=runTickerHedgeCalc;if($('opClvBtn'))$('opClvBtn').onclick=runClvSnapshot;if($('opClvSyncBtn'))$('opClvSyncBtn').onclick=syncClvToSheet;if($('scanExtBtn'))$('scanExtBtn').onclick=scanExtArbs;if($('evScanBtn'))$('evScanBtn').onclick=runEvScan;if($('evAllBtn'))$('evAllBtn').onclick=runEvAllScan;if($('crEvScanBtn'))$('crEvScanBtn').onclick=runCryptoEvScan;if($('feCheckBtn'))$('feCheckBtn').onclick=runFeeCheck;if($('lsScanBtn'))$('lsScanBtn').onclick=runLongshotFade;if($('rtBtn'))$('rtBtn').onclick=runBestVenueRouter;if($('ldBtn'))$('ldBtn').onclick=runLadderArb;if($('flBtn'))$('flBtn').onclick=runFlowMonitor;if($('cfBtn'))$('cfBtn').onclick=runCalibratedFade;if($('mmSelBtn'))$('mmSelBtn').onclick=runMmSelect;if($('mmAutoBtn'))$('mmAutoBtn').onclick=runMmAutoQuote;if($('mmAutoTickBtn'))$('mmAutoTickBtn').onclick=toggleMmAutoTick;if($('mmQuoteBtn'))$('mmQuoteBtn').onclick=runMmQuote;if($('mmTickBtn'))$('mmTickBtn').onclick=runMmTick;if($('mmStateBtn'))$('mmStateBtn').onclick=runMmState;if($('mmDualBtn'))$('mmDualBtn').onclick=runMmDualCompare;if($('mmSyncBtn'))$('mmSyncBtn').onclick=runMmSync;if($('mmResetBtn'))$('mmResetBtn').onclick=runMmReset;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
+setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;if($('hgSimBtn'))$('hgSimBtn').onclick=runHedgeSim;if($('hgBtBtn'))$('hgBtBtn').onclick=runHedgeBacktest;if($('hgCalcBtn'))$('hgCalcBtn').onclick=runLiveHedgeCalc;if($('hgTkBtn'))$('hgTkBtn').onclick=runTickerHedgeCalc;if($('opClvBtn'))$('opClvBtn').onclick=runClvSnapshot;if($('opClvSyncBtn'))$('opClvSyncBtn').onclick=syncClvToSheet;if($('scanExtBtn'))$('scanExtBtn').onclick=scanExtArbs;if($('evScanBtn'))$('evScanBtn').onclick=runEvScan;if($('evAllBtn'))$('evAllBtn').onclick=runEvAllScan;if($('crEvScanBtn'))$('crEvScanBtn').onclick=runCryptoEvScan;if($('feCheckBtn'))$('feCheckBtn').onclick=runFeeCheck;if($('lsScanBtn'))$('lsScanBtn').onclick=runLongshotFade;if($('rtBtn'))$('rtBtn').onclick=runBestVenueRouter;if($('ldBtn'))$('ldBtn').onclick=runLadderArb;if($('flBtn'))$('flBtn').onclick=runFlowMonitor;if($('cfBtn'))$('cfBtn').onclick=runCalibratedFade;if($('mmSelBtn'))$('mmSelBtn').onclick=runMmSelect;if($('mmAutoBtn'))$('mmAutoBtn').onclick=runMmAutoQuote;if($('mmAutoTickBtn'))$('mmAutoTickBtn').onclick=toggleMmAutoTick;if($('mmQuoteBtn'))$('mmQuoteBtn').onclick=runMmQuote;if($('mmTickBtn'))$('mmTickBtn').onclick=runMmTick;if($('mmStateBtn'))$('mmStateBtn').onclick=runMmState;if($('mmDualBtn'))$('mmDualBtn').onclick=runMmDualCompare;if($('mmSyncBtn'))$('mmSyncBtn').onclick=runMmSync;if($('mmRefBtn'))$('mmRefBtn').onclick=runMmRefCheck;if($('mmResetBtn'))$('mmResetBtn').onclick=runMmReset;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
 }
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
 })();

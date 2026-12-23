@@ -45,7 +45,7 @@ from v9_15_research import _compute_ats_metrics, _extract_yes_no_asks_cents, _pa
 
 router = APIRouter(tags=["flatline-v9-16-mm-desk"])
 
-DEFAULT_MM_SERIES = "KXBTCD,KXETHD,KXSOLD,KXNBAGAME,KXNHLGAME"
+DEFAULT_MM_SERIES = "KXBTCD,KXETHD,KXSOLD,KXNBAGAME,KXNHLGAME,KXNCAAWBGAME"
 MAX_ACTIVE_MARKETS = 100
 MAX_FILL_HISTORY = 1000
 MAX_SEEN_TRADES_PER_MARKET = 500
@@ -87,6 +87,7 @@ def _score_mm_candidate(
     volume: float,
     hours_to_close: float | None,
     maker_fee_cents: float = 0.0,
+    has_maker_fee: bool = False,
     ofi: float | None = None,
     ats_ratio: float | None = None,
     mechanical_flag: bool = False,
@@ -106,6 +107,10 @@ def _score_mm_candidate(
     spread = round(yes_ask_cents - yes_bid_cents, 2)
     mid = round((yes_ask_cents + yes_bid_cents) / 2.0, 2)
 
+    if has_maker_fee and spread < 2.0:
+        return {"eligible": False, "reject_reason": "maker_fee_spread_floor<2c", "score": 0.0, "spread_cents": spread, "mid_cents": mid}
+    if has_maker_fee and (spread - 2.0 * float(maker_fee_cents)) <= 0.0:
+        return {"eligible": False, "reject_reason": "maker_fee_negative_net_spread", "score": 0.0, "spread_cents": spread, "mid_cents": mid}
     if spread < min_spread:
         return {"eligible": False, "reject_reason": f"spread_too_tight<{min_spread}c", "score": 0.0, "spread_cents": spread, "mid_cents": mid}
     if spread > max_spread:
@@ -159,6 +164,8 @@ def _score_mm_candidate(
         "spread_cents": spread,
         "mid_cents": mid,
         "toxicity_status": tox_status,
+        "has_maker_fee": bool(has_maker_fee),
+        "maker_fee_tier": "MAKER_FEE_175" if has_maker_fee else "ZERO_MAKER",
         "score_breakdown": {
             "spread_pts": round(spread_pts, 1),
             "liquidity_pts": round(liq_pts, 1),
@@ -167,6 +174,20 @@ def _score_mm_candidate(
             "center_horizon_pts": round(center_pts + horizon_pts, 1),
         },
     }
+
+
+def _logit_skew_reservation_cents(
+    anchor_cents: float,
+    net_yes_inventory: float,
+    skew_gamma: float = 0.04,
+) -> float:
+    """Bounded log-odds inventory skew strictly inside (1.01, 98.99) cents."""
+    p = max(0.0102, min(0.9898, float(anchor_cents) / 100.0))
+    logit_p = math.log(p / (1.0 - p))
+    logit_r = logit_p - float(skew_gamma) * float(net_yes_inventory)
+    logit_r = max(-4.58, min(4.58, logit_r))
+    res = 100.0 / (1.0 + math.exp(-logit_r))
+    return round(max(1.02, min(98.98, res)), 2)
 
 
 def _compute_mm_quotes(
@@ -186,11 +207,10 @@ def _compute_mm_quotes(
     if toxicity_status == "WIDEN":
         eff_half += 2.0
 
-    # Inventory skew (positive inventory => lower reservation price to sell YES / buy NO)
-    raw_skew = float(net_yes_inventory) * float(skew_per_contract_cents)
-    max_skew = max(2.0, eff_half * 1.5)
-    skew = max(-max_skew, min(max_skew, raw_skew))
-    reservation = max(2.0, min(98.0, float(anchor_cents) - skew))
+    # Bounded log-odds inventory skew (symmetric at 50c, compresses near 1c/99c tails)
+    skew_gamma = max(0.0, float(skew_per_contract_cents) / 25.0)
+    reservation = _logit_skew_reservation_cents(anchor_cents, net_yes_inventory, skew_gamma=skew_gamma)
+    skew = round(float(anchor_cents) - reservation, 2)
 
     yes_bid = math.floor(max(1.0, min(98.0, reservation - eff_half)))
     yes_ask = math.ceil(max(2.0, min(99.0, reservation + eff_half)))
@@ -228,6 +248,12 @@ def _compute_mm_quotes(
         "net_pair_spread_cents": net_pair_spread,
         "quote_yes_enabled": quote_yes_enabled,
         "quote_no_enabled": quote_no_enabled,
+        "skew_model": "logit_bounded",
+        "order_flags": {
+            "post_only": True,
+            "time_in_force": "good_till_canceled",
+            "cancel_order_on_pause": True,
+        },
     }
 
 
@@ -450,6 +476,7 @@ async def mm_select_candidates(
                     volume=vol,
                     hours_to_close=hours_to_close,
                     maker_fee_cents=mf_cents,
+                    has_maker_fee=has_mf,
                     min_spread=min_spread,
                     max_spread=max_spread,
                     min_volume=min_volume,
@@ -473,6 +500,7 @@ async def mm_select_candidates(
                     "maker_fee_cents": mf_cents,
                     "fee_multiplier": fm,
                     "has_maker_fee": has_mf,
+                    "maker_fee_tier": scored["maker_fee_tier"],
                     "score": scored["score"],
                     "toxicity_status": scored["toxicity_status"],
                     "score_breakdown": scored["score_breakdown"],
@@ -496,6 +524,7 @@ async def mm_select_candidates(
                     volume=cand["volume"],
                     hours_to_close=cand["hours_to_close"],
                     maker_fee_cents=cand["maker_fee_cents"],
+                    has_maker_fee=cand["has_maker_fee"],
                     ofi=res["ofi"],
                     ats_ratio=res["ats"]["ats_ratio"],
                     mechanical_flag=res["ats"]["mechanical_flow_flag"],
@@ -509,6 +538,7 @@ async def mm_select_candidates(
                     cand["spread_cents"] = rescored["spread_cents"]
                     cand["mid_cents"] = rescored["mid_cents"]
                     cand["toxicity_status"] = rescored["toxicity_status"]
+                    cand["maker_fee_tier"] = rescored["maker_fee_tier"]
                     cand["score_breakdown"] = rescored["score_breakdown"]
                 cand["ofi"] = res["ofi"]
                 cand["microprice_cents"] = res["microprice_cents"]
@@ -1133,4 +1163,79 @@ async def mm_dual_compare(
         "kalshi_toxicity_status": k_res["toxicity_status"],
         "kalshi_ofi": k_res["ofi"],
         **cmp_out,
+    }
+
+
+# ---------------------------------------------------------------------------
+# v9.20 Reference Feeds (zero-key Deribit DVOL + zero-secret key status)
+# ---------------------------------------------------------------------------
+@router.get("/mm/references/crypto-vol")
+async def mm_references_crypto_vol() -> dict[str, Any]:
+    """Fetch public zero-key Deribit DVOL implied-volatility indices for BTC and ETH."""
+    now_ms = int(time.time() * 1000)
+    start_ms = now_ms - 2 * 3600 * 1000
+    out: dict[str, Any] = {}
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        for coin in ("BTC", "ETH"):
+            try:
+                r = await client.get(
+                    "https://www.deribit.com/api/v2/public/get_volatility_index_data",
+                    params={
+                        "currency": coin,
+                        "start_timestamp": start_ms,
+                        "end_timestamp": now_ms,
+                        "resolution": 60,
+                    },
+                )
+                r.raise_for_status()
+                rows = (r.json().get("result") or {}).get("data") or []
+                if rows:
+                    latest = rows[-1]
+                    prev = rows[0]
+                    out[coin] = {
+                        "ok": True,
+                        "dvol": round(float(latest[4]), 2),
+                        "dvol_2h_ago": round(float(prev[4]), 2),
+                        "change_2h_pts": round(float(latest[4]) - float(prev[4]), 2),
+                        "ts_ms": int(latest[0]),
+                    }
+                else:
+                    out[coin] = {"ok": False, "error": "empty_data"}
+            except Exception as e:
+                out[coin] = {"ok": False, "error": type(e).__name__}
+    return {
+        "as_of_ts": int(time.time()),
+        "source": "deribit_public_dvol",
+        "key_required": False,
+        "indices": out,
+    }
+
+
+@router.get("/mm/references/status")
+async def mm_references_status() -> dict[str, Any]:
+    """Report configuration status (booleans only, never secrets) for v9.20 reference feeds."""
+    env_keys = (
+        "ODDS_API_KEY",
+        "SHARP_API_KEY",
+        "FRED_API_KEY",
+        "BLS_API_KEY",
+        "BEA_API_KEY",
+        "GSHEET_WEBHOOK_URL",
+    )
+    configured = {k: bool(os.getenv(k, "").strip()) for k in env_keys}
+    return {
+        "as_of_ts": int(time.time()),
+        "configured_keys": configured,
+        "zero_key_feeds": [
+            {"name": "deribit_dvol", "endpoint": "/mm/references/crypto-vol", "scope": "BTC/ETH implied vol"},
+            {"name": "kalshi_v2_public", "scope": "Orderbooks, series fee types, recent prints"},
+            {"name": "polymarket_us_bbo", "scope": "US binary BBO ($0 straight maker fee)"},
+            {"name": "nba_official_injury_pdf", "scope": "NBA official injury & ref assignments"},
+            {"name": "nhl_public_api", "scope": "NHL public schedules & box scores"},
+        ],
+        "maker_fee_policy": {
+            "zero_maker_series": ["KXBTCD", "KXBTC15M", "KXETHD", "KXETH15M", "KXSOLD", "KXSOL15M", "KXNCAAWBGAME", "KXMLBTOTAL", "KXMLBSPREAD", "KXMLBHR"],
+            "maker_fee_175_series": ["KXNBAGAME", "KXNBASPREAD", "KXNBATOTAL", "KXWNBAGAME", "KXNFLGAME", "KXNFLSPREAD", "KXNHLGAME", "KXNCAAMBGAME", "KXNCAAFGAME", "KXATPMATCH", "KXWTAMATCH", "KXEPLGAME", "KXUCLGAME", "KXMLBGAME"],
+            "order_flags": {"post_only": True, "time_in_force": "good_till_canceled", "cancel_order_on_pause": True},
+        },
     }
