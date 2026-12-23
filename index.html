@@ -417,8 +417,8 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <section class="tab" id="tab-ledger">
 <div class="grid g4">
 <div class="panel"><div class="mut">BANKROLL</div><div class="kval">$1,000</div><div class="mut">5% Cap: $50</div></div>
-<div class="panel"><div class="mut">NET P/L</div><div class="kval pos" id="kPnl">+$26.56</div><div class="mut">6 Settled (4W-2L)</div></div>
-<div class="panel"><div class="mut">ROI / CLV</div><div class="kval acc">+20.7%</div><div class="mut" id="kClv">Avg CLV: +3.3%</div></div>
+<div class="panel"><div class="mut">NET P/L</div><div class="kval" id="kPnl">$0.00</div><div class="mut" id="kRec">0 Settled (0W-0L)</div></div>
+<div class="panel"><div class="mut">ROI / CLV</div><div class="kval acc" id="kRoi">0.0%</div><div class="mut" id="kClv">Avg CLV: —</div></div>
 <div class="panel"><div class="mut">EXECUTION</div><div class="kval warn">Paper</div><div class="mut">KALSHI_USE_DEMO=true</div></div>
 </div>
 <div class="panel">
@@ -510,7 +510,7 @@ var SPORTS=['All Sports','NBA','NFL','CBB','CFB','NHL','Soccer','Tennis'],spF='A
 var SPOT=[['BTC','Bitcoin',46239],['ETH','Ethereum',1544.30],['SOL','Solana',58.91],['XRP','XRP',0.779416],['DOGE','Dogecoin',0.048703],['SUI','Sui',0.598531],['AVAX','Avalanche',6.12],['LINK','Chainlink',7.95],['ADA','Cardano',0.132711]];
 var SPOT_CHG={};
 var STOCKS=[['VOO','Vanguard S&P 500','Index ETF',658.66,-.35,'Core ETF','—','—',578.46,718.47,'10+ yrs'],['QQQM','Invesco NASDAQ 100','Index ETF',273.05,-.65,'Growth ETF','—','—',228.75,314.12,'7–10+ yrs'],['MSFT','Microsoft','Tech',440.93,.39,'$3.26T','22.9','0.89%',349.20,559.15,'5–10+ yrs'],['NVDA','NVIDIA','Semis',135.56,-1.60,'$3.31T','14.8','0.73%',118.25,243.37,'5–10 yrs'],['GOOGL','Alphabet A','Tech',277.80,-.76,'$3.42T','14.6','0.31%',259.00,408.61,'5–10 yrs'],['AMZN','Amazon','Tech',258.95,-.19,'$2.81T','21.0','—',196.00,287.20,'5–10 yrs'],['BRK.B','Berkshire B','Financials',568.04,.16,'$1.20T','15.8','—',464.01,596.92,'10+ yrs'],['AVGO','Broadcom','Semis',381.91,-1.84,'$1.86T','41.8','0.74%',278.00,495.00,'5–10 yrs'],['COST','Costco','Consumer',1024.60,.48,'$452.5B','46.5','0.58%',846.80,1123.67,'10+ yrs'],['LLY','Eli Lilly','Healthcare',1319.20,-.51,'$1.25T','43.0','0.60%',850.51,1475.25,'5–10 yrs']];
-var BASE_LG=[{d:'2026-12-08',v:'NBA',p:'LAL/MEM Over 224.5',ea:.524,sp:0,fe:0,cl:.545,st:22,pl:20,s:'Win'},{d:'2026-12-09',v:'NFL',p:'BUF -3.5 Single',ea:.519,sp:0,fe:0,cl:.538,st:21.6,pl:20,s:'Win'},{d:'2026-12-10',v:'Kalshi',p:'BTC > Target (NO)',ea:.54,sp:.01,fe:.32,cl:.52,st:20,pl:-20,s:'Loss'},{d:'2026-12-12',v:'Arb',p:'Poly US / Kalshi',ea:.48,sp:.01,fe:.44,cl:.51,st:25,pl:3.12,s:'Win'},{d:'2026-12-14',v:'NHL',p:'EDM ML Single',ea:.556,sp:0,fe:0,cl:.575,st:20,pl:16,s:'Win'},{d:'2026-12-16',v:'CBB',p:'DUKE -4.5 Single',ea:.528,sp:0,fe:0,cl:.542,st:19.52,pl:-12.56,s:'Loss'}];
+var BASE_LG=[];
 var spMode='Games',prTier='All',propStat='All',PROP_ROWS=[],PROP_NOTE='',ARB_BOARD=[],INV_DATA=null,INJ_MAP={},SHARP_ODDS=[];
 function shortTeam(lbl,ticker){
   var tk=String(ticker||''),parts=tk.split('-');
@@ -968,10 +968,10 @@ tb.innerHTML=hzs.map(function(h){
 }).join('');
 }
 function rLg(){
-var ex=getExtraLg(),rows=ex.concat(BASE_LG),tot=0,cs=0,cc=0;
-$('lgTbl').innerHTML=rows.map(function(r,idx){
+var ex=getExtraLg(),rows=ex.concat(BASE_LG),tot=0,stkTot=0,wins=0,losses=0,cs=0,cc=0;
+$('lgTbl').innerHTML=rows.length?rows.map(function(r,idx){
 var pl=+r.pl||0,cv=clvPct(r.ea,r.cl);
-if(r.s=='Win'||r.s=='Loss')tot+=pl;
+if(r.s=='Win'||r.s=='Loss'){tot+=pl;stkTot+=(+r.st||0);if(r.s=='Win')wins++;else losses++;}
 if(r.cl>0){cs+=cv;cc++;}
 var clC=idx<ex.length?'<input type="number" step="0.01" min="0.01" max="0.99" value="'+Number(r.cl||r.ea).toFixed(2)+'" data-cl="'+idx+'" class="inp mono" style="width:60px;padding:3px 5px;font-size:11px">':Math.round((r.cl||0)*100)+'¢';
 return '<tr><td class="mono mut">'+esc(r.d)+'</td><td>'+esc(r.v)+'</td><td><strong>'+esc(r.p)+'</strong></td>'
@@ -982,13 +982,16 @@ return '<tr><td class="mono mut">'+esc(r.d)+'</td><td>'+esc(r.v)+'</td><td><stro
 +'<td class="tr mono">$'+Number(r.st||0).toFixed(2)+'</td>'
 +'<td class="tr mono '+(pl>0?'pos':pl<0?'neg':'mut')+'">'+(pl>=0?'+':'')+'$'+pl.toFixed(2)+'</td>'
 +'<td><span class="b '+(r.s=='Win'?'bg':r.s=='Loss'?'':'ba')+'">'+esc(r.s)+'</span></td></tr>';
-}).join('');
+}).join(''):'<tr><td colspan="10" class="mut" style="text-align:center;padding:16px">Clean slate — no paper bets logged yet. Log a live bet from Sports or Crypto to start tracking.</td></tr>';
 $('lgTbl').querySelectorAll('input[data-cl]').forEach(function(inp){inp.onchange=function(){
 var i=+inp.dataset.cl,x=getExtraLg();if(x[i]){x[i].cl=Math.max(.01,Math.min(.99,+inp.value||x[i].ea));store.set(K_LG,JSON.stringify(x));rLg();}
 };});
-$('kPnl').textContent=(tot>=0?'+':'')+'$'+tot.toFixed(2);
-var ac=cc?cs/cc:0;$('kClv').textContent='Avg CLV: '+(ac>=0?'+':'')+ac.toFixed(1)+'%';
-var c=0,l=['Start'],v=[0];BASE_LG.forEach(function(r,i){c+=r.pl;l.push('#'+(i+1));v.push(c);});svg('plSvg',l,v,'#22d3ee');
+var kp=$('kPnl');if(kp){kp.textContent=(tot>0?'+':tot<0?'-':'')+'$'+Math.abs(tot).toFixed(2);kp.className='kval '+(tot>0?'pos':tot<0?'neg':'');}
+var kr=$('kRec');if(kr)kr.textContent=(wins+losses)+' Settled ('+wins+'W-'+losses+'L)';
+var ko=$('kRoi');if(ko){var roi=stkTot>0?(tot/stkTot*100):0;ko.textContent=(roi>0?'+':'')+roi.toFixed(1)+'%';}
+var ac=cc?cs/cc:0;$('kClv').textContent=cc?('Avg CLV: '+(ac>=0?'+':'')+ac.toFixed(1)+'%'):'Avg CLV: —';
+var settled=rows.filter(function(r){return r.s=='Win'||r.s=='Loss';}).reverse();
+if(settled.length){var c=0,l=['Start'],v=[0];settled.forEach(function(r,i){c+=(+r.pl||0);l.push('#'+(i+1));v.push(c);});svg('plSvg',l,v,'#22d3ee');}else if($('plSvg')){$('plSvg').innerHTML='<div class="mut" style="padding:60px 12px;text-align:center;font-size:12px">Log settled paper bets to plot your real cumulative P/L curve.</div>';}
 }
 function parseExpTs(o){
   if(!o)return 0;
