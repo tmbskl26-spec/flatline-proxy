@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v9.20 — Two-Sided Priority Edge Board</title>
+<title>FlatLine Pro v9.21 — Pro Prediction &amp; Forecasting Terminal</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -69,6 +69,19 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 .inv-c{background:rgba(15,23,42,.65);border:1px solid var(--l);border-radius:8px;padding:7px 10px}
 .eb td{padding:7px 6px;vertical-align:middle}
 .eb th{font-size:10.5px;letter-spacing:.03em;text-transform:uppercase}
+
+/* v9.21 Pro Terminal Polish */
+@keyframes flFlash{0%{box-shadow:0 0 0 0 rgba(34,211,238,.65);border-color:rgba(34,211,238,.9)}60%{box-shadow:0 0 0 6px rgba(34,211,238,.12);border-color:rgba(34,211,238,.55)}100%{box-shadow:0 0 0 0 rgba(34,211,238,0)}}
+.fl-flash{animation:flFlash 1.2s ease-out 1!important;border-color:rgba(34,211,238,.7)!important}
+.panel{border-radius:12px;border-color:rgba(148,163,184,.16);background:linear-gradient(180deg,rgba(17,24,39,.94),rgba(11,17,32,.96));box-shadow:0 1px 0 rgba(255,255,255,.04) inset,0 6px 20px rgba(0,0,0,.28)}
+table.eb th{position:sticky;top:0;z-index:2;background:#0d1424;letter-spacing:.04em;text-transform:uppercase;font-size:10.5px;color:#94a3b8}
+table.eb tbody tr{transition:background .12s ease}
+table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
+.btn{transition:transform .08s ease,border-color .15s ease,background .15s ease}
+.btn:active:not(:disabled){transform:translateY(1px)}
+.btn:disabled{opacity:.55;cursor:default}
+.qjump{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;border-radius:10px;background:rgba(15,23,42,.82);border:1px solid rgba(148,163,184,.16);margin-bottom:10px}
+.qjump .lbl{font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:.05em;margin-right:4px;font-weight:600}
 </style>
 </head>
 <body>
@@ -122,7 +135,8 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="pills" id="spPills" style="margin-top:6px"></div>
 <div class="pills" id="propBar" style="margin-top:6px;display:none"></div>
 <div id="injBox" class="sub" style="margin-top:8px;display:none"><div class="btw"><span class="mut mono" id="injStat">ESPN Injury Kill-Switch</span><button class="btn bsm" id="injClr" type="button">Hide</button></div><div id="injList" style="display:flex;flex-direction:column;gap:4px;margin-top:6px"></div></div>
-<div class="tw" style="margin-top:10px"><table class="eb"><thead><tr><th>Priority</th><th>Event / Player + Line</th><th>Venue &amp; Price</th><th class="tr">Width</th><th class="tr">Edge / ROI</th><th class="tr">Liquidity</th><th class="tr">¼-Kelly</th><th>Inj</th><th class="tr">Actions</th></tr></thead><tbody id="spList"></tbody></table></div>
+<div class="qjump"><span class="lbl">Quick Jump</span><button type="button" class="btn bsm" onclick="flJump('gdGame','Pre-filled Game Dip form below')">Dip Log</button><button type="button" class="btn bsm" onclick="flJump('gdSimBtn','Click Simulate Upcoming to generate simulated dips')">Simulated Dips</button><button type="button" class="btn bsm" onclick="flJump('hgSimBtn','5-Strategy Dip Hedging Simulator')">Hedge Sim</button><button type="button" class="btn bsm" onclick="flJump('bkK','Order-Book Depth &amp; Preflight')">Order-Book Depth</button><button type="button" class="btn bsm" onclick="flJump('mmSelBtn','Paper Market-Maker Desk')">MM Desk</button><button type="button" class="btn bsm" onclick="var t=document.querySelector('[data-tab=ledger]');if(t)t.click();">Ledger</button></div>
+<div class="tw" style="margin-top:6px"><table class="eb"><thead><tr><th>Priority</th><th>Event / Player + Line</th><th>Venue &amp; Price</th><th class="tr">Width</th><th class="tr">Edge / ROI</th><th class="tr">Liquidity</th><th class="tr">¼-Kelly</th><th>Inj</th><th class="tr">Actions</th></tr></thead><tbody id="spList"></tbody></table></div>
 <div id="spMore" style="text-align:center;margin-top:10px"></div>
 </div>
 <div class="panel">
@@ -388,6 +402,7 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 <div class="svg" id="crSpSvg" style="height:110px;margin-bottom:8px"></div>
 <div class="tw"><table><thead><tr><th>Win</th><th>Asset</th><th class="tr">Dip Entry</th><th class="tr">Sale Point</th><th class="tr">Move %</th><th>Outcome</th><th class="tr">Trend</th><th class="tr">Time</th></tr></thead><tbody id="csTbl"></tbody></table></div>
 </div>
+<div class="panel" id="perpRefPanel"><div class="btw"><div><h3>Crypto Perpetuals &amp; Volatility Reference (US-Compliant Read-Only)</h3><div class="mut">Zero-key live Deribit DVOL implied volatility (<span class="mono">GET /mm/references/crypto-vol</span>). Offshore leveraged perp execution is restricted in Texas/US — used strictly as forecasting/vol signal.</div></div><button class="btn bp bsm" id="crDvolBtn" type="button" onclick="loadPerpRef()">Refresh DVOL</button></div><div id="crDvolOut" class="mut mono" style="margin-top:8px">Click Refresh DVOL to load live BTC &amp; ETH implied volatility indices.</div></div>
 <div class="panel" id="catPanelCr"></div>
 </section>
 <section class="tab" id="tab-stocks">
@@ -412,6 +427,7 @@ th{font-size:11px;text-transform:uppercase;color:var(--m);white-space:nowrap}
 </div>
 <div><h3>Growth Curve (Inline SVG)</h3><div class="svg" id="stSvg"></div><div class="tw" style="margin-top:8px"><table><thead><tr><th>Horizon</th><th class="tr">Projected</th><th class="tr">Contributed</th><th class="tr">Est. Gain</th></tr></thead><tbody id="sHzTbl"></tbody></table></div><div class="mut" style="margin-top:5px">Illustrative estimates based on your assumed annual return — not guarantees.</div></div>
 </div>
+<div class="panel" id="stRefPanel"><div class="btw"><div><h3>Stocks Forecasting &amp; Reference API Keys</h3><div class="mut">Best Dec 2026 free tiers for US equity forecasting, earnings, and macro (<span class="mono">ODDS_API_KEY</span> already hooked up).</div></div><button class="btn bp bsm" id="stRefBtn" type="button" onclick="loadStockRef()">Check Key Status</button></div><div id="stRefOut" class="mut mono" style="margin-top:8px">Recommended free keys: <b>Finnhub</b> (60/min quotes + earnings), <b>Tiingo</b> (1,000/day, 30y EOD), <b>Twelve Data</b> (800/day FX/crypto/stocks), <b>FRED / BLS / BEA</b> (macro).</div></div>
 <div class="panel" id="catPanelSt"></div>
 </section>
 <section class="tab" id="tab-ledger">
@@ -825,25 +841,46 @@ if(spS==='Upcoming'&&r.st!=='Upcoming')return 0;
   }).join(''):'<tr><td colspan="9" class="mut" style="text-align:center;padding:18px">'+esc(prTier==='Player Props'?(PROP_NOTE||'No player props loaded yet — click Load Props.'):'No matching rows — click Load Games to pull live NBA, NFL, CBB, CFB, NHL, Soccer & Tennis.')+'</td></tr>';
   $('spMore').innerHTML=f.length>spLim?'<button class="btn bp bsm" id="spM">Show Next 30 ('+vis.length+' of '+f.length+')</button>':'';
   var sm=$('spM');if(sm)sm.onclick=function(){spLim+=30;rSp();};
-  $('spList').querySelectorAll('[data-bk]').forEach(function(b){b.onclick=function(){$('bkK').value=b.dataset.k||'';$('bkP').value=b.dataset.p||'';checkBook();};});
-  $('spList').querySelectorAll('[data-dl]').forEach(function(b){b.onclick=function(){$('gdGame').value=b.dataset.t.slice(0,36);$('gdVenue').value=b.dataset.v;var c=Math.round((+b.dataset.a||.35)*100);$('gdDip').value=c;$('gdSale').value=Math.min(99,c+12);$('gdPeak').value=Math.min(99,c+18);toast('Pre-filled Game Dip tracker!');};});
-  $('spList').querySelectorAll('[data-pt]').forEach(function(b){b.onclick=function(){addLgPaper(b.dataset.v,b.dataset.p,Math.max(.01,Math.min(.99,+b.dataset.a||.5)),b.dataset.b);};});
+  $('spList').querySelectorAll('[data-bk]').forEach(function(b){b.onclick=function(){
+    if($('bkK'))$('bkK').value=b.dataset.k||'';
+    if($('bkP'))$('bkP').value=b.dataset.p||'';
+    flJump('bkK','Loading live Order-Book Depth…');
+    try{checkBook();}catch(e){toast('Depth check error: '+(e&&e.message||e));}
+  };});
+  $('spList').querySelectorAll('[data-dl]').forEach(function(b){b.onclick=function(){
+    if($('gdGame'))$('gdGame').value=(b.dataset.t||'').slice(0,36);
+    if($('gdVenue'))$('gdVenue').value=b.dataset.v||'Kalshi';
+    var c=Math.round((+b.dataset.a||.35)*100);
+    if($('gdDip'))$('gdDip').value=c;
+    if($('gdSale'))$('gdSale').value=Math.min(99,c+12);
+    if($('gdPeak'))$('gdPeak').value=Math.min(99,c+18);
+    flJump('gdGame','Pre-filled Game Dip — click Log Game Dip to save');
+  };});
+  $('spList').querySelectorAll('[data-pt]').forEach(function(b){b.onclick=function(){
+    addLgPaper(b.dataset.v,b.dataset.p,Math.max(.01,Math.min(.99,+b.dataset.a||.5)),b.dataset.b);
+    b.textContent='✓';b.disabled=true;
+    toast('Logged to Paper Ledger (Ledger & Health tab)');
+  };});
   $('spList').querySelectorAll('[data-alog]').forEach(function(b){b.onclick=function(){
     var a=ARB_BOARD[+b.dataset.alog];if(!a)return;
-    var u=getWh();if(!u){toast('Configure your Sheet Webhook URL in Ledger & Health first.');return;}
     var ttl=a.event_title||a.event||'Matched Event',stk=a.max_fillable_stake_usd!=null?Number(a.max_fillable_stake_usd):100;
-    postWhTyped({type:'arb_snapshot',event_title:ttl,pm_slug:a.polymarket_slug||a.poly_slug||'',pm_side:a.polymarket_side||'yes',kalshi_ticker:a.kalshi_ticker||'',kalshi_side:a.kalshi_side||'no',matched_contracts:Number(a.matched_contracts||0),total_cost:Number(a.total_cost!=null?a.total_cost:stk),fees:Number(a.total_fees_usd||0),net_profit:Number(a.net_profit_usd||0),net_roi_pct:Number(a.net_roi_pct||0),liquidity_score:Number(a.liquidity_score||0),fill_risk:a.fill_risk_score!=null?a.fill_risk_score:'',bet_first:a.bet_first||'kalshi',notes:(a.category||'sports')+' · mode=paper'});
-    b.textContent='✓';b.disabled=true;toast('Arb snapshot logged: '+ttl.slice(0,24));
+    var entryPx=Math.max(.01,Math.min(.99,((Number(a.polymarket_price||a.pm_price||50))/100)||.5));
+    try{addLgPaper('PM US ↔ Kalshi',ttl,entryPx,0);}catch(e){}
+    var u=getWh();
+    if(u){postWhTyped({type:'arb_snapshot',event_title:ttl,pm_slug:a.polymarket_slug||a.poly_slug||'',pm_side:a.polymarket_side||'yes',kalshi_ticker:a.kalshi_ticker||'',kalshi_side:a.kalshi_side||'no',matched_contracts:Number(a.matched_contracts||0),total_cost:Number(a.total_cost!=null?a.total_cost:stk),fees:Number(a.total_fees_usd||0),net_profit:Number(a.net_profit_usd||0),net_roi_pct:Number(a.net_roi_pct||0),liquidity_score:Number(a.liquidity_score||0),fill_risk:a.fill_risk_score!=null?a.fill_risk_score:'',bet_first:a.bet_first||'kalshi',notes:(a.category||'sports')+' · mode=paper'});}
+    b.textContent='✓';b.disabled=true;
+    toast(u?('Logged to Ledger + Sheet: '+ttl.slice(0,22)):('Logged to Paper Ledger: '+ttl.slice(0,22)+' (set Webhook in Ledger for Sheet sync)'));
   };});
 }
 function loadInventory(attempt){
   var att=attempt||0;
-  getJ(getPx()+'/sports/inventory',30000).then(function(d){
+  getJ(getPx()+'/sports/inventory',45000).then(function(d){
     INV_DATA=d||null;rInv();
   }).catch(function(e){
     if(att<1){setTimeout(function(){loadInventory(att+1);},2000);return;}
     INV_DATA=null;
-    if($('invNote'))$('invNote').textContent='Live counts from loaded games (/sports/inventory retry failed: '+(e&&e.message||'timeout')+').';
+    var msg=(e&&e.message&&e.message.indexOf('aborted')<0)?e.message:'timeout';
+    if($('invNote'))$('invNote').textContent='Live counts from loaded games (/sports/inventory '+msg+').';
     rInv();
   });
 }
@@ -1090,8 +1127,8 @@ b.textContent='Logged ✓';b.disabled=true;
 toast('Arb snapshot logged: '+ttl.slice(0,26));
 };});
 list.querySelectorAll('[data-abk]').forEach(function(b){b.onclick=function(){
-$('bkK').value=b.dataset.ak||'';$('bkP').value=b.dataset.ap||'';$('bkS').value=b.dataset.as||100;
-checkBook();};});
+if($('bkK'))$('bkK').value=b.dataset.ak||'';if($('bkP'))$('bkP').value=b.dataset.ap||'';if($('bkS'))$('bkS').value=b.dataset.as||100;
+flJump('bkK','Loading live Order-Book Depth…');checkBook();};});
 list.querySelectorAll('[data-ard]').forEach(function(b){b.onclick=function(){$('bkK').value=b.dataset.ak||'';$('bkP').value=b.dataset.ap||'';checkRulesDiff();};});
 list.querySelectorAll('[data-obp]').forEach(function(b){b.onclick=function(){
 if(b.dataset.obp&&b.dataset.obp.indexOf('polymarket.us')>=0)openU(b.dataset.obp);
@@ -2107,6 +2144,29 @@ function runMmState(){
   getJ(px+'/mm/paper/state',10000).then(function(d){_renderMmDesk(d,$('mmStatus'),$('mmOut'));}).catch(function(e){if($('mmStatus'))$('mmStatus').textContent='State failed: '+(e&&e.message||e);});
 }
 var _mmTickTimer=null;
+function flJump(elId,msg){
+  var el=$(elId);if(!el){if(msg)toast(msg);return;}
+  var card=el.closest('.panel')||el;
+  try{card.scrollIntoView({behavior:'smooth',block:'center'});}catch(e){card.scrollIntoView();}
+  card.classList.remove('fl-flash');void card.offsetWidth;card.classList.add('fl-flash');
+  if(msg)toast(msg);
+}
+function loadPerpRef(){
+  var px=(typeof getPx==='function'?getPx():''),out=$('crDvolOut');if(!px||!out)return;
+  out.textContent='Fetching live Deribit DVOL (BTC & ETH)...';
+  fetch(px+'/mm/references/crypto-vol').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}).then(function(d){
+    var dv=(d&&d.indices)||{};
+    out.innerHTML=['BTC','ETH'].map(function(c){var x=dv[c]||{};return '<span class="b '+(x.ok?'bg':'ba')+'" style="margin-right:6px">'+c+' DVOL: '+(x.ok?(esc(x.dvol)+' ('+(x.change_2h_pts>=0?'+':'')+esc(x.change_2h_pts)+' 2h)'):esc(x.error||'n/a'))+'</span>';}).join('');
+  }).catch(function(e){out.textContent='Deploy v9.21 proxy to enable /mm/references/crypto-vol ('+(e&&e.message||e)+').';});
+}
+function loadStockRef(){
+  var px=(typeof getPx==='function'?getPx():''),out=$('stRefOut');if(!px||!out)return;
+  out.textContent='Checking server-side reference key status...';
+  fetch(px+'/mm/references/status').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}).then(function(d){
+    var ks=(d&&d.configured_keys)||{};
+    out.innerHTML=Object.keys(ks).map(function(k){return '<span class="b '+(ks[k]?'bg':'')+'" style="margin:2px 4px 2px 0">'+esc(k)+': '+(ks[k]?'SET':'—')+'</span>';}).join('');
+  }).catch(function(e){out.textContent='Deploy v9.21 proxy to check /mm/references/status ('+(e&&e.message||e)+').';});
+}
 function runMmRefCheck(){
   var px=(typeof getPx==='function'?getPx():'');if(!px){var a=$('mmStatus');if(a)a.textContent='Proxy URL not set.';return;}
   var st=$('mmStatus'),out=$('mmOut');if(st)st.textContent='Checking v9.20 reference feeds & Deribit DVOL...';
