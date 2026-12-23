@@ -20,4 +20,6 @@ jobs:
         with:
           context: .
           push: true
-          tags: ghcr.io/tmbskl26-spec/flatline-proxy:latest
+          tags: |
+            ghcr.io/tmbskl26-spec/flatline-proxy:latest
+            ghcr.io/tmbskl26-spec/flatline-proxy:${{ github.sha }}
