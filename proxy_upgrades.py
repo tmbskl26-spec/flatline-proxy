@@ -1591,7 +1591,7 @@ async def edge_fairvalue(req: FairValueRequest) -> dict[str, Any]:
 
     # Prefer SharpAPI when SHARP_API_KEY env var is configured
     if req.odds_api_sport and os.getenv("SHARP_API_KEY", "").strip():
-        sharp_res = await _fetch_sharpapi_odds(sport=req.odds_api_sport, limit=25)
+        sharp_res = await _fetch_sharpapi_odds(sport=req.odds_api_sport, market="moneyline", limit=50)
         if sharp_res.get("ok") and sharp_res.get("odds"):
             q_sub = (req.event_query or "").lower()
             for item in sharp_res["odds"]:
@@ -2050,7 +2050,39 @@ _SHARP_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _SHARP_CACHE_TTL_SECONDS = 75.0  # Stays well under SharpAPI 12 req/min free limit
 
 
-async def _fetch_sharpapi_odds(sport: Optional[str] = None, limit: int = 25) -> dict[str, Any]:
+_SHARP_SPORT_LEAGUE_MAP: dict[str, tuple[str, Optional[str]]] = {
+    "nba": ("basketball", "NBA"),
+    "basketball_nba": ("basketball", "NBA"),
+    "wnba": ("basketball", "WNBA"),
+    "basketball_wnba": ("basketball", "WNBA"),
+    "cbb": ("basketball", "NCAAB"),
+    "ncaab": ("basketball", "NCAAB"),
+    "ncaamb": ("basketball", "NCAAB"),
+    "basketball_ncaab": ("basketball", "NCAAB"),
+    "nfl": ("football", "NFL"),
+    "americanfootball_nfl": ("football", "NFL"),
+    "cfb": ("football", "NCAAF"),
+    "ncaaf": ("football", "NCAAF"),
+    "americanfootball_ncaaf": ("football", "NCAAF"),
+    "nhl": ("hockey", "NHL"),
+    "icehockey_nhl": ("hockey", "NHL"),
+    "mlb": ("baseball", "MLB"),
+    "baseball_mlb": ("baseball", "MLB"),
+    "epl": ("soccer", "EPL"),
+    "soccer_epl": ("soccer", "EPL"),
+    "soccer": ("soccer", None),
+    "tennis": ("tennis", None),
+    "atp": ("tennis", "ATP"),
+    "wta": ("tennis", "WTA"),
+}
+
+
+async def _fetch_sharpapi_odds(
+    sport: Optional[str] = None,
+    league: Optional[str] = None,
+    market: Optional[str] = None,
+    limit: int = 25,
+) -> dict[str, Any]:
     """
     Fetch live sharp odds from https://api.sharpapi.io/api/v1/odds using SHARP_API_KEY
     from os.getenv ONLY. Never logs, echoes, or returns the API key on success or error.
@@ -2059,7 +2091,15 @@ async def _fetch_sharpapi_odds(sport: Optional[str] = None, limit: int = 25) -> 
     if not api_key:
         return {"ok": False, "configured": False, "odds": [], "note": "SHARP_API_KEY not configured; using fallback."}
 
-    cache_key = f"{(sport or 'all').strip().lower()}|{limit}"
+    sport_in = sport.strip().lower() if sport and sport.strip() else ""
+    league_in = league.strip() if league and league.strip() else ""
+    market_in = market.strip().lower() if market and market.strip() else ""
+
+    mapped_sport, mapped_league = _SHARP_SPORT_LEAGUE_MAP.get(sport_in, (sport_in, None))
+    eff_sport = mapped_sport
+    eff_league = league_in or (mapped_league or "")
+
+    cache_key = f"{eff_sport or 'all'}|{eff_league.lower() or 'all'}|{market_in or 'all'}|{limit}"
     now_ts = time.monotonic()
     cached = _SHARP_CACHE.get(cache_key)
     if cached and (now_ts - cached[0]) < _SHARP_CACHE_TTL_SECONDS:
@@ -2069,17 +2109,20 @@ async def _fetch_sharpapi_odds(sport: Optional[str] = None, limit: int = 25) -> 
         return hit
 
     params: dict[str, Any] = {"limit": limit}
-    sport_norm = sport.strip().lower() if sport and sport.strip() else ""
-    if sport_norm:
-        params["sport"] = sport_norm
+    if eff_sport:
+        params["sport"] = eff_sport
+    if eff_league:
+        params["league"] = eff_league
+    if market_in:
+        params["market"] = market_in
 
     req_headers = {**HEADERS, "X-API-Key": api_key}
     sport_fallback_unfiltered = False
     try:
         client = _get_upgrades_client()
         resp = await client.get(f"{SHARP_API_BASE}/odds", params=params, headers=req_headers)
-        if resp.status_code == 400 and sport_norm:
-            # SharpAPI free-tier /odds rejects some sport= query values with HTTP 400; retry unfiltered once.
+        if resp.status_code == 400 and (eff_sport or eff_league or market_in):
+            # SharpAPI free-tier /odds rejects some filter combinations with HTTP 400; retry unfiltered once.
             resp = await client.get(f"{SHARP_API_BASE}/odds", params={"limit": limit}, headers=req_headers)
             sport_fallback_unfiltered = True
         if resp.status_code == 429:
@@ -2094,14 +2137,16 @@ async def _fetch_sharpapi_odds(sport: Optional[str] = None, limit: int = 25) -> 
             "cached": False,
             "cache_age_seconds": 0.0,
             "ttl_seconds": int(_SHARP_CACHE_TTL_SECONDS),
-            "sport": sport_norm or "all",
+            "sport": eff_sport or "all",
+            "league": eff_league or None,
+            "market": market_in or None,
             "sport_fallback_unfiltered": sport_fallback_unfiltered,
             "count": len(odds_list),
             "odds": odds_list[:limit],
             "timestamp": int(time.time()),
         }
         if sport_fallback_unfiltered:
-            result["note"] = f"SharpAPI rejected sport='{sport_norm}' with HTTP 400; returned unfiltered odds."
+            result["note"] = f"SharpAPI rejected filter (sport='{eff_sport}', league='{eff_league}', market='{market_in}') with HTTP 400; returned unfiltered odds."
         _SHARP_CACHE[cache_key] = (time.monotonic(), result)
         return result
     except Exception:
@@ -2152,12 +2197,14 @@ def _rank_and_filter_sharp_odds(odds_list: list[Any], us_only: bool = False) -> 
 
 @router.get("/sharp/odds")
 async def sharp_odds(
-    sport: Optional[str] = Query(None, description="Optional sport filter (e.g. nba, nfl, nhl, cbb, cfb, soccer, tennis)"),
+    sport: Optional[str] = Query(None, description="Optional sport/alias filter (e.g. nba, basketball, nfl, nhl, cbb, cfb, soccer, tennis)"),
+    league: Optional[str] = Query(None, description="Optional SharpAPI league filter (e.g. NBA, NFL, NHL, NCAAB, NCAAF, EPL)"),
+    market: Optional[str] = Query(None, description="Optional SharpAPI market filter (e.g. moneyline, spread, total)"),
     limit: int = Query(25, ge=1, le=100),
     us_only: bool = Query(False, description="When true, return only prioritized US/target sports if available"),
 ) -> dict[str, Any]:
     """Cached SharpAPI live sharp odds endpoint (75s TTL, US-sports prioritized, zero key leakage)."""
-    res = dict(await _fetch_sharpapi_odds(sport=sport, limit=limit))
+    res = dict(await _fetch_sharpapi_odds(sport=sport, league=league, market=market, limit=limit))
     odds_list = res.get("odds") or []
     ranked, filtered_flag, filter_note = _rank_and_filter_sharp_odds(odds_list, us_only=us_only)
     res["odds"] = ranked[:limit]
