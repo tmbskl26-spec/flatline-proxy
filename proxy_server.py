@@ -23,8 +23,18 @@ def _get_client() -> httpx.AsyncClient:
 async def _lifespan(_app: FastAPI):
     _get_client()
     try:
+        from v9_16_mm_desk import load_mm_state_from_blob
+        await load_mm_state_from_blob()
+    except Exception:
+        pass
+    try:
         yield
     finally:
+        try:
+            from v9_16_mm_desk import flush_mm_state_to_blob
+            await flush_mm_state_to_blob()
+        except Exception:
+            pass
         clients = [_shared_client]
         for mod_name, attr in (
             ("proxy_upgrades", "_UPGRADES_CLIENT"),

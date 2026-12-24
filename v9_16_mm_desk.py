@@ -53,17 +53,24 @@ MAX_ACTIVE_MARKETS = 100
 MAX_FILL_HISTORY = 1000
 MAX_SEEN_TRADES_PER_MARKET = 500
 MM_STATE_PATH = os.getenv("MM_STATE_PATH", "/tmp/flatline_mm_state.json").strip() or "/tmp/flatline_mm_state.json"
+MM_STATE_BLOB_URL = os.getenv("MM_STATE_BLOB_URL", "").strip()
 
-# Paper-only state with atomic JSON persistence (zero real orders ever sent)
+# Paper-only state with atomic JSON persistence + optional Azure Blob HTTPS sync (zero real orders ever sent)
 _MM_QUOTES: dict[str, dict[str, Any]] = {}
 _MM_POSITIONS: dict[str, dict[str, Any]] = {}
 _MM_FILLS: deque[dict[str, Any]] = deque(maxlen=MAX_FILL_HISTORY)
 _MM_SEEN_TRADES: dict[str, deque[str]] = {}
+_MM_BLOB_TASK: asyncio.Task[None] | None = None
+_MM_PENDING_BLOB: tuple[str, int] | None = None
 _MM_STATE_META: dict[str, Any] = {
     "path": MM_STATE_PATH,
+    "backend": "azure_blob" if MM_STATE_BLOB_URL else ("tmp" if MM_STATE_PATH.startswith("/tmp/") else "file"),
+    "blob_configured": bool(MM_STATE_BLOB_URL),
     "loaded_on_startup": False,
     "last_saved_ts": None,
     "last_error": None,
+    "last_blob_sync_ts": None,
+    "last_blob_error": None,
 }
 
 
@@ -76,24 +83,26 @@ def _pm_us_maker_fee_mult() -> float:
         return 0.0
 
 
-def _save_mm_state() -> bool:
-    """Atomically persist paper MM desk state to MM_STATE_PATH."""
-    path = Path(MM_STATE_PATH)
-    payload = {
+def _build_mm_state_payload() -> dict[str, Any]:
+    return {
         "saved_at_ts": int(time.time()),
         "quotes": _MM_QUOTES,
         "positions": _MM_POSITIONS,
         "fills": list(_MM_FILLS),
         "seen_trades": {k: list(v) for k, v in _MM_SEEN_TRADES.items()},
     }
+
+
+def _write_local_mm_state(payload_json: str, saved_at_ts: int) -> bool:
+    path = Path(MM_STATE_PATH)
     tmp_path: str | None = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_path = tempfile.mkstemp(prefix=".mm_state_", suffix=".tmp", dir=str(path.parent))
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, separators=(",", ":"))
+            fh.write(payload_json)
         os.replace(tmp_path, path)
-        _MM_STATE_META["last_saved_ts"] = payload["saved_at_ts"]
+        _MM_STATE_META["last_saved_ts"] = saved_at_ts
         _MM_STATE_META["last_error"] = None
         return True
     except Exception as exc:
@@ -106,39 +115,134 @@ def _save_mm_state() -> bool:
         return False
 
 
+def _apply_mm_state_dict(data: Any) -> bool:
+    if not isinstance(data, dict):
+        return False
+    quotes = data.get("quotes")
+    positions = data.get("positions")
+    fills = data.get("fills")
+    seen = data.get("seen_trades")
+    if isinstance(quotes, dict):
+        _MM_QUOTES.clear()
+        _MM_QUOTES.update(quotes)
+    if isinstance(positions, dict):
+        _MM_POSITIONS.clear()
+        _MM_POSITIONS.update(positions)
+    if isinstance(fills, list):
+        _MM_FILLS.clear()
+        for row in fills[:MAX_FILL_HISTORY]:
+            if isinstance(row, dict):
+                _MM_FILLS.append(row)
+    if isinstance(seen, dict):
+        _MM_SEEN_TRADES.clear()
+        for k, vals in seen.items():
+            if isinstance(vals, list):
+                _MM_SEEN_TRADES[str(k)] = deque([str(x) for x in vals], maxlen=MAX_SEEN_TRADES_PER_MARKET)
+    _MM_STATE_META["loaded_on_startup"] = True
+    _MM_STATE_META["last_saved_ts"] = data.get("saved_at_ts")
+    _MM_STATE_META["last_error"] = None
+    return True
+
+
+async def _put_mm_state_blob(payload_json: str, saved_at_ts: int) -> bool:
+    if not MM_STATE_BLOB_URL:
+        return False
+    try:
+        r = await _get_mm_client().put(
+            MM_STATE_BLOB_URL,
+            content=payload_json.encode("utf-8"),
+            headers={"x-ms-blob-type": "BlockBlob", "Content-Type": "application/json"},
+            timeout=8.0,
+        )
+        if r.status_code in (200, 201):
+            _MM_STATE_META["last_blob_sync_ts"] = saved_at_ts
+            _MM_STATE_META["last_blob_error"] = None
+            return True
+        _MM_STATE_META["last_blob_error"] = f"save:HTTP_{r.status_code}"
+        return False
+    except Exception as exc:
+        _MM_STATE_META["last_blob_error"] = f"save:{type(exc).__name__}"
+        return False
+
+
+async def _drain_mm_blob_queue() -> None:
+    global _MM_BLOB_TASK, _MM_PENDING_BLOB
+    try:
+        while _MM_PENDING_BLOB is not None:
+            payload_json, saved_at_ts = _MM_PENDING_BLOB
+            _MM_PENDING_BLOB = None
+            await _put_mm_state_blob(payload_json, saved_at_ts)
+    finally:
+        _MM_BLOB_TASK = None
+
+
+def _schedule_mm_blob_push(payload_json: str, saved_at_ts: int) -> None:
+    global _MM_BLOB_TASK, _MM_PENDING_BLOB
+    if not MM_STATE_BLOB_URL:
+        return
+    _MM_PENDING_BLOB = (payload_json, saved_at_ts)
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    if _MM_BLOB_TASK is None or _MM_BLOB_TASK.done():
+        _MM_BLOB_TASK = loop.create_task(_drain_mm_blob_queue())
+
+
+async def load_mm_state_from_blob() -> bool:
+    """Hydrate paper MM desk state from Azure Blob Storage over HTTPS on startup."""
+    if not MM_STATE_BLOB_URL:
+        return False
+    try:
+        r = await _get_mm_client().get(MM_STATE_BLOB_URL, timeout=8.0)
+        if r.status_code == 404:
+            _MM_STATE_META["last_blob_error"] = None
+            return False
+        if r.status_code != 200:
+            _MM_STATE_META["last_blob_error"] = f"load:HTTP_{r.status_code}"
+            return False
+        text = r.text
+        data = json.loads(text)
+        if _apply_mm_state_dict(data):
+            _write_local_mm_state(text, int(data.get("saved_at_ts") or int(time.time())))
+            _MM_STATE_META["last_blob_sync_ts"] = int(time.time())
+            _MM_STATE_META["last_blob_error"] = None
+            return True
+        _MM_STATE_META["last_blob_error"] = "load:InvalidJSON"
+        return False
+    except Exception as exc:
+        _MM_STATE_META["last_blob_error"] = f"load:{type(exc).__name__}"
+        return False
+
+
+async def flush_mm_state_to_blob() -> None:
+    """Ensure any pending background Blob sync completes before shutdown."""
+    global _MM_BLOB_TASK
+    if not MM_STATE_BLOB_URL:
+        return
+    if _MM_BLOB_TASK is not None and not _MM_BLOB_TASK.done():
+        await _MM_BLOB_TASK
+    elif _MM_PENDING_BLOB is not None:
+        await _drain_mm_blob_queue()
+
+
+def _save_mm_state() -> bool:
+    """Atomically persist paper MM desk state locally and schedule Azure Blob sync if configured."""
+    payload = _build_mm_state_payload()
+    payload_json = json.dumps(payload, separators=(",", ":"))
+    ok = _write_local_mm_state(payload_json, payload["saved_at_ts"])
+    _schedule_mm_blob_push(payload_json, payload["saved_at_ts"])
+    return ok
+
+
 def _load_mm_state() -> bool:
-    """Load persisted paper MM desk state if present and valid."""
+    """Load persisted paper MM desk state from local disk if present and valid."""
     path = Path(MM_STATE_PATH)
     if not path.exists():
         return False
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            return False
-        quotes = data.get("quotes")
-        positions = data.get("positions")
-        fills = data.get("fills")
-        seen = data.get("seen_trades")
-        if isinstance(quotes, dict):
-            _MM_QUOTES.clear()
-            _MM_QUOTES.update(quotes)
-        if isinstance(positions, dict):
-            _MM_POSITIONS.clear()
-            _MM_POSITIONS.update(positions)
-        if isinstance(fills, list):
-            _MM_FILLS.clear()
-            for row in fills[:MAX_FILL_HISTORY]:
-                if isinstance(row, dict):
-                    _MM_FILLS.append(row)
-        if isinstance(seen, dict):
-            _MM_SEEN_TRADES.clear()
-            for k, vals in seen.items():
-                if isinstance(vals, list):
-                    _MM_SEEN_TRADES[str(k)] = deque([str(x) for x in vals], maxlen=MAX_SEEN_TRADES_PER_MARKET)
-        _MM_STATE_META["loaded_on_startup"] = True
-        _MM_STATE_META["last_saved_ts"] = data.get("saved_at_ts")
-        _MM_STATE_META["last_error"] = None
-        return True
+        return _apply_mm_state_dict(data)
     except Exception as exc:
         _MM_STATE_META["last_error"] = f"load:{type(exc).__name__}"
         return False
@@ -879,10 +983,14 @@ def _build_desk_snapshot() -> dict[str, Any]:
         },
         "persistence": {
             "path": _MM_STATE_META["path"],
-            "is_ephemeral_tmp": str(_MM_STATE_META["path"]).startswith("/tmp/"),
+            "backend": _MM_STATE_META["backend"],
+            "blob_configured": bool(_MM_STATE_META["blob_configured"]),
+            "is_ephemeral_tmp": (not MM_STATE_BLOB_URL) and str(_MM_STATE_META["path"]).startswith("/tmp/"),
             "loaded_on_startup": bool(_MM_STATE_META["loaded_on_startup"]),
             "last_saved_ts": _MM_STATE_META["last_saved_ts"],
             "last_error": _MM_STATE_META["last_error"],
+            "last_blob_sync_ts": _MM_STATE_META["last_blob_sync_ts"],
+            "last_blob_error": _MM_STATE_META["last_blob_error"],
         },
         "quotes": list(_MM_QUOTES.values()),
         "positions": positions,

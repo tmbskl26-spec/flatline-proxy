@@ -47,7 +47,7 @@ def _best_cents(raw: Any) -> float | None:
     return best
 
 
-FLATLINE_VERSION = "v9.29"
+FLATLINE_VERSION = "v9.30"
 
 _OPS_CLIENT: httpx.AsyncClient | None = None
 _OPS_LIMITS = httpx.Limits(max_keepalive_connections=20, max_connections=50, keepalive_expiry=30.0)
@@ -69,6 +69,8 @@ async def ops_status() -> dict[str, Any]:
     days_left = max(0.0, (PM_REBATE_END - now).total_seconds() / 86400.0)
     rebate_active, rebate_note = get_pm_us_rebate_status(now)
     mm_path = os.getenv("MM_STATE_PATH", "/tmp/flatline_mm_state.json").strip() or "/tmp/flatline_mm_state.json"
+    mm_blob_configured = bool(os.getenv("MM_STATE_BLOB_URL", "").strip())
+    mm_backend = "azure_blob" if mm_blob_configured else ("tmp" if mm_path.startswith("/tmp/") else "file")
     try:
         pm_maker_mult = max(0.0, min(0.1, float(os.getenv("PM_US_MAKER_FEE_MULT", "0.0").strip())))
     except ValueError:
@@ -85,7 +87,8 @@ async def ops_status() -> dict[str, Any]:
         "pm_us_rebate_days_left": round(days_left, 2),
         "pm_us_rebate_note": rebate_note,
         "pm_us_maker_fee_mult": pm_maker_mult,
-        "mm_state_ephemeral_tmp": mm_path.startswith("/tmp/"),
+        "mm_state_backend": mm_backend,
+        "mm_state_ephemeral_tmp": (not mm_blob_configured) and mm_path.startswith("/tmp/"),
         "timestamp": int(time.time()),
     }
 
