@@ -20,6 +20,7 @@ COPY v9_6_quant.py .
 COPY v9_9_edges.py .
 COPY v9_15_research.py .
 COPY v9_16_mm_desk.py .
+COPY edgeforce_ports.py .
 COPY index.html .
 EXPOSE 8000
 CMD ["uvicorn", "proxy_server:app", "--host", "0.0.0.0", "--port", "8000"]

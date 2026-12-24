@@ -1169,6 +1169,9 @@ class AutoQuoteRequest(BaseModel):
     top_n: int = Field(3, ge=1, le=10)
     size: float = Field(5.0, ge=1.0, le=500.0)
     max_inventory: float = Field(25.0, ge=1.0, le=1000.0)
+    min_spread: float = Field(2.0, ge=1.0, le=20.0)
+    fallback_series: str | None = Field(None, description="Optional fallback series if primary yields fewer than top_n SAFE candidates")
+    fallback_min_spread: float = Field(4.0, ge=1.0, le=20.0)
 
 
 class PaperCloseRequest(BaseModel):
@@ -1178,10 +1181,10 @@ class PaperCloseRequest(BaseModel):
 
 @router.post("/mm/paper/auto-quote")
 async def mm_paper_auto_quote(req: AutoQuoteRequest) -> dict[str, Any]:
-    """Select top SAFE Kalshi v2 single markets and post dynamic two-sided paper quotes."""
+    """Select top SAFE Kalshi v2 single markets (primary first, optional fallback) and post paper quotes."""
     sel = await mm_select_candidates(
         series=req.series,
-        min_spread=4.0,
+        min_spread=req.min_spread,
         max_spread=25.0,
         min_volume=50.0,
         min_hours=1.5,
@@ -1189,7 +1192,29 @@ async def mm_paper_auto_quote(req: AutoQuoteRequest) -> dict[str, Any]:
         limit_per_series=50,
     )
     safe = [c for c in sel.get("candidates", []) if c.get("toxicity_status") == "SAFE"]
-    chosen = safe[:req.top_n]
+    chosen = list(safe[:req.top_n])
+    used_fallback = False
+
+    if len(chosen) < req.top_n and req.fallback_series:
+        seen_tks = {c["ticker"] for c in chosen}
+        fb_sel = await mm_select_candidates(
+            series=req.fallback_series,
+            min_spread=req.fallback_min_spread,
+            max_spread=25.0,
+            min_volume=50.0,
+            min_hours=1.5,
+            top_live_check=12,
+            limit_per_series=50,
+        )
+        fb_safe = [
+            c for c in fb_sel.get("candidates", [])
+            if c.get("toxicity_status") == "SAFE" and c.get("ticker") not in seen_tks
+        ]
+        if fb_safe:
+            used_fallback = True
+            need = req.top_n - len(chosen)
+            chosen.extend(fb_safe[:need])
+
     quoted: list[dict[str, Any]] = []
     errors: list[str] = []
 
@@ -1207,6 +1232,7 @@ async def mm_paper_auto_quote(req: AutoQuoteRequest) -> dict[str, Any]:
             quoted.append({
                 "ticker": tk,
                 "score": c.get("score"),
+                "has_maker_fee": res["quote_entry"].get("has_maker_fee"),
                 "half_spread_cents": hs,
                 "yes_bid_cents": q.get("yes_bid_cents"),
                 "no_bid_cents": q.get("no_bid_cents"),
@@ -1218,6 +1244,7 @@ async def mm_paper_auto_quote(req: AutoQuoteRequest) -> dict[str, Any]:
     return {
         "execution_mode": "paper",
         "safe_candidates_found": len(safe),
+        "used_fallback": used_fallback,
         "quoted_count": len(quoted),
         "quoted": quoted,
         "errors": errors,

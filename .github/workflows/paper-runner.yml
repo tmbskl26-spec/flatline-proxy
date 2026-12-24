@@ -11,10 +11,15 @@ on:
         type: boolean
         default: false
       mm_series:
-        description: 'Comma-separated Kalshi series (defaults to $0 maker-fee series)'
+        description: 'Comma-separated primary Kalshi series (defaults to $0 maker-fee crypto + NCAAW)'
         required: false
         type: string
-        default: 'KXBTCD,KXETHD,KXSOLD,KXNCAAWBGAME'
+        default: 'KXBTCD,KXETHD,KXSOLD,KXXRPD,KXDOGED,KXBNBD,KXNCAAWBGAME'
+      mm_fallback_series:
+        description: 'Fallback sports series when zero-maker yields fewer than min active quotes'
+        required: false
+        type: string
+        default: 'KXNHLGAME,KXNBAGAME,KXNFLGAME'
 
 permissions:
   contents: read
@@ -33,7 +38,10 @@ jobs:
       ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
       EXECUTION_MODE: paper
       DRY_RUN: ${{ inputs.dry_run || 'false' }}
-      MM_SERIES: ${{ inputs.mm_series || 'KXBTCD,KXETHD,KXSOLD,KXNCAAWBGAME' }}
+      MM_SERIES: ${{ inputs.mm_series || 'KXBTCD,KXETHD,KXSOLD,KXXRPD,KXDOGED,KXBNBD,KXNCAAWBGAME' }}
+      MM_FALLBACK_SERIES: ${{ inputs.mm_fallback_series || 'KXNHLGAME,KXNBAGAME,KXNFLGAME' }}
+      MM_MIN_SPREAD: '2.0'
+      MM_FALLBACK_MIN_SPREAD: '4.0'
       MM_FILL_MODEL: strict
       MM_QUEUE_HAIRCUT: '0.5'
       MM_MIN_ACTIVE_QUOTES: '3'

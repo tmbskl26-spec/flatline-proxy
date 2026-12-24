@@ -28,8 +28,9 @@ from typing import Any
 import httpx
 
 DEFAULT_PROXY_BASE_URL = "https://flatline-proxy.calmstone-6d76d6b8.westus2.azurecontainerapps.io"
-DEFAULT_ZERO_MAKER_SERIES = "KXBTCD,KXETHD,KXSOLD,KXNCAAWBGAME"
-USER_AGENT = "FlatLine-PaperRunner/1.0 (paper-mode-only)"
+DEFAULT_ZERO_MAKER_SERIES = "KXBTCD,KXETHD,KXSOLD,KXXRPD,KXDOGED,KXBNBD,KXNCAAWBGAME"
+DEFAULT_FALLBACK_SERIES = "KXNHLGAME,KXNBAGAME,KXNFLGAME"
+USER_AGENT = "FlatLine-PaperRunner/1.1 (paper-mode-only)"
 
 
 def _utc_iso() -> str:
@@ -56,9 +57,12 @@ def evaluate_go_no_go(
     mm_summary: dict[str, Any],
     ops_status: dict[str, Any],
     *,
+    calibration: dict[str, Any] | None = None,
     min_round_trips: int = 100,
     min_net_pnl_usd: float = 0.0,
     min_avg_adverse_drift_cents: float = -1.0,
+    min_settled_cal: int = 50,
+    max_ece: float = 0.10,
 ) -> dict[str, Any]:
     """Evaluate quantitative readiness gate before any human-approved micro-live test."""
     paired = float(mm_summary.get("paired_round_trips") or 0.0)
@@ -68,7 +72,7 @@ def evaluate_go_no_go(
     rebate_days = ops_status.get("pm_us_rebate_days_left")
     rebate_active = bool(ops_status.get("pm_us_rebate_active"))
 
-    checks = {
+    checks: dict[str, Any] = {
         "min_round_trips": {
             "passed": paired >= min_round_trips,
             "actual": paired,
@@ -89,6 +93,19 @@ def evaluate_go_no_go(
             "backend": ops_status.get("mm_state_backend"),
         },
     }
+
+    if calibration is not None:
+        n_cal = int(calibration.get("n_settled") or 0)
+        skill = calibration.get("brier_skill_vs_market")
+        ece = calibration.get("ece")
+        checks["brier_skill_calibration"] = {
+            "passed": (n_cal >= min_settled_cal) and (skill is not None and float(skill) > 0.0) and (ece is not None and float(ece) <= max_ece),
+            "n_settled": n_cal,
+            "required_settled": min_settled_cal,
+            "brier_skill_vs_market": skill,
+            "ece": ece,
+            "max_ece": max_ece,
+        }
 
     warnings: list[str] = []
     if rebate_active and rebate_days is not None and float(rebate_days) <= 14.0:
@@ -129,6 +146,7 @@ def _summarize_scanner_snapshot(
     crypto_ev: dict[str, Any],
     longshot: dict[str, Any],
     crypto_radar: dict[str, Any],
+    soccer_3way: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     arb_list = arbs.get("arbs") if isinstance(arbs.get("arbs"), list) else []
     ladder_list = ladder.get("opportunities") if isinstance(ladder.get("opportunities"), list) else (
@@ -141,22 +159,27 @@ def _summarize_scanner_snapshot(
     radar_alerts = crypto_radar.get("signals") if isinstance(crypto_radar.get("signals"), list) else (
         crypto_radar.get("assets") if isinstance(crypto_radar.get("assets"), list) else []
     )
+    s3 = soccer_3way or {}
+    s3_opps = s3.get("opportunities") if isinstance(s3.get("opportunities"), list) else []
     return {
         "cross_venue_arbs_count": len(arb_list),
         "cross_venue_matched_pairs": (arbs.get("scanned") or {}).get("matched_pairs") if isinstance(arbs.get("scanned"), dict) else None,
         "ladder_arbs_count": len(ladder_list),
+        "soccer_3way_count": len(s3_opps),
         "crypto_ev_count": len(ev_list),
         "zero_maker_longshot_fades": len([x for x in fade_list if not x.get("has_maker_fee")]),
         "crypto_radar_count": len(radar_alerts),
         "errors": {
             "arbs": arbs.get("_error") if not arbs.get("_ok") else None,
             "ladder": ladder.get("_error") if not ladder.get("_ok") else None,
+            "soccer_3way": s3.get("_error") if (soccer_3way is not None and not s3.get("_ok")) else None,
             "crypto_ev": crypto_ev.get("_error") if not crypto_ev.get("_ok") else None,
             "longshot": longshot.get("_error") if not longshot.get("_ok") else None,
             "crypto_radar": crypto_radar.get("_error") if not crypto_radar.get("_ok") else None,
         },
         "top_arbs": arb_list[:3],
         "top_ladder": ladder_list[:3],
+        "top_soccer_3way": s3_opps[:3],
         "top_crypto_ev": ev_list[:3],
     }
 
@@ -168,6 +191,9 @@ async def run_cycle() -> dict[str, Any]:
 
     base = os.getenv("PROXY_BASE_URL", DEFAULT_PROXY_BASE_URL).rstrip("/")
     series = os.getenv("MM_SERIES", DEFAULT_ZERO_MAKER_SERIES).strip() or DEFAULT_ZERO_MAKER_SERIES
+    fallback_series = os.getenv("MM_FALLBACK_SERIES", DEFAULT_FALLBACK_SERIES).strip() or None
+    min_spread = _env_float("MM_MIN_SPREAD", 2.0)
+    fallback_min_spread = _env_float("MM_FALLBACK_MIN_SPREAD", 4.0)
     min_quotes = _env_int("MM_MIN_ACTIVE_QUOTES", 3)
     quote_size = _env_float("MM_QUOTE_SIZE", 5.0)
     max_inv = _env_float("MM_MAX_INVENTORY", 25.0)
@@ -199,6 +225,9 @@ async def run_cycle() -> dict[str, Any]:
                     "top_n": min_quotes,
                     "size": quote_size,
                     "max_inventory": max_inv,
+                    "min_spread": min_spread,
+                    "fallback_series": fallback_series,
+                    "fallback_min_spread": fallback_min_spread,
                 },
             )
 
@@ -212,12 +241,13 @@ async def run_cycle() -> dict[str, Any]:
             )
 
         # Read-only opportunity scans run concurrently
-        arbs, ladder, crypto_ev, longshot, crypto_radar = await asyncio.gather(
+        arbs, ladder, crypto_ev, longshot, crypto_radar, soccer_3way = await asyncio.gather(
             _fetch_json(client, "GET", f"{base}/arbs"),
             _fetch_json(client, "GET", f"{base}/scanner/ladder-arb"),
             _fetch_json(client, "GET", f"{base}/scanner/crypto-ev"),
             _fetch_json(client, "GET", f"{base}/scanner/longshot-fade", params={"series": series}),
             _fetch_json(client, "GET", f"{base}/crypto/radar"),
+            _fetch_json(client, "GET", f"{base}/scanner/soccer-3way-arb"),
         )
 
         # Refresh MM state snapshot after tick (or reuse before-state in dry_run)
@@ -248,7 +278,7 @@ async def run_cycle() -> dict[str, Any]:
                 "new_fills_count": (tick_res or {}).get("new_fills_count", 0) if tick_res else 0,
                 "summary": mm_summary,
             },
-            "scanners": _summarize_scanner_snapshot(arbs, ladder, crypto_ev, longshot, crypto_radar),
+            "scanners": _summarize_scanner_snapshot(arbs, ladder, crypto_ev, longshot, crypto_radar, soccer_3way),
             "go_no_go": gate,
         }
 
