@@ -1589,8 +1589,8 @@ async def edge_fairvalue(req: FairValueRequest) -> dict[str, Any]:
     source = "manual_quotes"
     quotes = list(req.quotes)
 
-    # Prefer SharpAPI when SHARP_API_KEY env var is configured
-    if req.odds_api_sport and os.getenv("SHARP_API_KEY", "").strip():
+    # Prefer SharpAPI when any SHARP_API_KEY* env var is configured
+    if req.odds_api_sport and _get_sharpapi_keys():
         sharp_res = await _fetch_sharpapi_odds(sport=req.odds_api_sport, market="moneyline", limit=50)
         if sharp_res.get("ok") and sharp_res.get("odds"):
             q_sub = (req.event_query or "").lower()
@@ -2077,6 +2077,30 @@ _SHARP_SPORT_LEAGUE_MAP: dict[str, tuple[str, Optional[str]]] = {
 }
 
 
+def _get_sharpapi_keys() -> list[str]:
+    """
+    Return deduplicated SharpAPI keys from environment variables only, in priority order:
+    SHARP_API_KEY, SHARP_API_KEY_BACKUP, SHARP_API_KEY_2, SHARP_API_KEY_3, and SHARP_API_KEYS (CSV).
+    """
+    raw_candidates: list[str] = [
+        os.getenv("SHARP_API_KEY", ""),
+        os.getenv("SHARP_API_KEY_BACKUP", ""),
+        os.getenv("SHARP_API_KEY_2", ""),
+        os.getenv("SHARP_API_KEY_3", ""),
+    ]
+    csv_keys = os.getenv("SHARP_API_KEYS", "")
+    if csv_keys:
+        raw_candidates.extend(csv_keys.split(","))
+    keys: list[str] = []
+    seen: set[str] = set()
+    for candidate in raw_candidates:
+        cleaned = candidate.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            keys.append(cleaned)
+    return keys
+
+
 async def _fetch_sharpapi_odds(
     sport: Optional[str] = None,
     league: Optional[str] = None,
@@ -2084,12 +2108,13 @@ async def _fetch_sharpapi_odds(
     limit: int = 25,
 ) -> dict[str, Any]:
     """
-    Fetch live sharp odds from https://api.sharpapi.io/api/v1/odds using SHARP_API_KEY
-    from os.getenv ONLY. Never logs, echoes, or returns the API key on success or error.
+    Fetch live sharp odds from https://api.sharpapi.io/api/v1/odds using SHARP_API_KEY*
+    from os.getenv ONLY, failing over across backup keys on 401/403/429.
+    Never logs, echoes, or returns any API key on success or error.
     """
-    api_key = os.getenv("SHARP_API_KEY", "").strip()
-    if not api_key:
-        return {"ok": False, "configured": False, "odds": [], "note": "SHARP_API_KEY not configured; using fallback."}
+    api_keys = _get_sharpapi_keys()
+    if not api_keys:
+        return {"ok": False, "configured": False, "keys_configured": 0, "odds": [], "note": "SHARP_API_KEY not configured; using fallback."}
 
     sport_in = sport.strip().lower() if sport and sport.strip() else ""
     league_in = league.strip() if league and league.strip() else ""
@@ -2116,42 +2141,60 @@ async def _fetch_sharpapi_odds(
     if market_in:
         params["market"] = market_in
 
-    req_headers = {**HEADERS, "X-API-Key": api_key}
-    sport_fallback_unfiltered = False
-    try:
-        client = _get_upgrades_client()
-        resp = await client.get(f"{SHARP_API_BASE}/odds", params=params, headers=req_headers)
-        if resp.status_code == 400 and (eff_sport or eff_league or market_in):
-            # SharpAPI free-tier /odds rejects some filter combinations with HTTP 400; retry unfiltered once.
-            resp = await client.get(f"{SHARP_API_BASE}/odds", params={"limit": limit}, headers=req_headers)
-            sport_fallback_unfiltered = True
-        if resp.status_code == 429:
-            return {"ok": False, "configured": True, "odds": [], "note": "SharpAPI rate limit (429); fallback active."}
-        if resp.status_code >= 400:
-            return {"ok": False, "configured": True, "odds": [], "note": f"SharpAPI returned HTTP {resp.status_code}; fallback active."}
-        raw = resp.json()
-        odds_list = raw.get("data") or raw.get("odds") or (raw if isinstance(raw, list) else [])
-        result: dict[str, Any] = {
-            "ok": True,
-            "configured": True,
-            "cached": False,
-            "cache_age_seconds": 0.0,
-            "ttl_seconds": int(_SHARP_CACHE_TTL_SECONDS),
-            "sport": eff_sport or "all",
-            "league": eff_league or None,
-            "market": market_in or None,
-            "sport_fallback_unfiltered": sport_fallback_unfiltered,
-            "count": len(odds_list),
-            "odds": odds_list[:limit],
-            "timestamp": int(time.time()),
-        }
-        if sport_fallback_unfiltered:
-            result["note"] = f"SharpAPI rejected filter (sport='{eff_sport}', league='{eff_league}', market='{market_in}') with HTTP 400; returned unfiltered odds."
-        _SHARP_CACHE[cache_key] = (time.monotonic(), result)
-        return result
-    except Exception:
-        # Never leak request headers/key in exception text
-        return {"ok": False, "configured": True, "odds": [], "note": "SharpAPI request failed; fallback active."}
+    client = _get_upgrades_client()
+    last_status: Optional[int] = None
+    for key_slot, api_key in enumerate(api_keys):
+        req_headers = {**HEADERS, "X-API-Key": api_key}
+        sport_fallback_unfiltered = False
+        try:
+            resp = await client.get(f"{SHARP_API_BASE}/odds", params=params, headers=req_headers)
+            if resp.status_code == 400 and (eff_sport or eff_league or market_in):
+                # SharpAPI free-tier /odds rejects some filter combinations with HTTP 400; retry unfiltered once.
+                resp = await client.get(f"{SHARP_API_BASE}/odds", params={"limit": limit}, headers=req_headers)
+                sport_fallback_unfiltered = True
+            last_status = resp.status_code
+            if resp.status_code in (401, 403, 429):
+                # Fail over to the next configured backup key.
+                continue
+            if resp.status_code >= 400:
+                return {
+                    "ok": False,
+                    "configured": True,
+                    "keys_configured": len(api_keys),
+                    "odds": [],
+                    "note": f"SharpAPI returned HTTP {resp.status_code}; fallback active.",
+                }
+            raw = resp.json()
+            odds_list = raw.get("data") or raw.get("odds") or (raw if isinstance(raw, list) else [])
+            result: dict[str, Any] = {
+                "ok": True,
+                "configured": True,
+                "keys_configured": len(api_keys),
+                "key_slot_used": key_slot,
+                "cached": False,
+                "cache_age_seconds": 0.0,
+                "ttl_seconds": int(_SHARP_CACHE_TTL_SECONDS),
+                "sport": eff_sport or "all",
+                "league": eff_league or None,
+                "market": market_in or None,
+                "sport_fallback_unfiltered": sport_fallback_unfiltered,
+                "count": len(odds_list),
+                "odds": odds_list[:limit],
+                "timestamp": int(time.time()),
+            }
+            if sport_fallback_unfiltered:
+                result["note"] = f"SharpAPI rejected filter (sport='{eff_sport}', league='{eff_league}', market='{market_in}') with HTTP 400; returned unfiltered odds."
+            _SHARP_CACHE[cache_key] = (time.monotonic(), result)
+            return result
+        except Exception:
+            # Never leak request headers/key in exception text
+            continue
+
+    if last_status == 429:
+        return {"ok": False, "configured": True, "keys_configured": len(api_keys), "odds": [], "note": "SharpAPI rate limit (429) on all configured keys; fallback active."}
+    if last_status in (401, 403):
+        return {"ok": False, "configured": True, "keys_configured": len(api_keys), "odds": [], "note": f"SharpAPI rejected all configured keys (HTTP {last_status}); fallback active."}
+    return {"ok": False, "configured": True, "keys_configured": len(api_keys), "odds": [], "note": "SharpAPI request failed; fallback active."}
 
 
 _SHARP_US_LEAGUE_PRIORITY = re.compile(
@@ -2220,6 +2263,7 @@ async def upgrades_health() -> dict[str, Any]:
     """Lightweight health metadata including PMXN-2026-6 rebate status & SharpAPI config flag."""
     rebate_active, rebate_note = get_pm_us_rebate_status()
     from ops_v9_0 import FLATLINE_VERSION
+    sharp_keys = _get_sharpapi_keys()
     return {
         "ok": True,
         "version": FLATLINE_VERSION,
@@ -2229,7 +2273,8 @@ async def upgrades_health() -> dict[str, Any]:
         "pm_us_rebate_active": rebate_active,
         "pm_us_rebate_multiplier": round(1.0 - PM_US_REBATE_FRACTION, 2) if rebate_active else 1.0,
         "pm_us_rebate_note": rebate_note,
-        "sharp_api_configured": bool(os.getenv("SHARP_API_KEY", "").strip()),
+        "sharp_api_configured": bool(sharp_keys),
+        "sharp_api_keys_configured": len(sharp_keys),
         "odds_api_configured": bool(os.getenv("ODDS_API_KEY", "").strip()),
         "timestamp": int(time.time()),
     }
