@@ -2496,6 +2496,7 @@ async def sports_inventory() -> dict[str, Any]:
         hit["cache_age_seconds"] = round(now_ts - cached[0], 1)
         return hit
 
+    t_total_0 = time.monotonic()
     errors: dict[str, str] = {}
     ka_counts: dict[str, dict[str, int]] = {
         "games": {"events": 0, "markets": 0},
@@ -2510,6 +2511,9 @@ async def sports_inventory() -> dict[str, Any]:
 
     ka_sem = asyncio.Semaphore(4)
     client = _get_upgrades_client()
+    pm_pages_ms = 0.0
+    kalshi_series_ms = 0.0
+    ka_timings: list[tuple[str, float, Optional[str]]] = []
     if True:
         # Fetch all 4 Polymarket US event pages and all Kalshi counts concurrently
         async def _fetch_pm_page(offset: int) -> tuple[int, Any]:
@@ -2532,6 +2536,7 @@ async def sports_inventory() -> dict[str, Any]:
 
         async def _count_series(group: str, st: str) -> tuple[str, str, int, int, Optional[str]]:
             async with ka_sem:
+                t_s0 = time.monotonic()
                 try:
                     r = await _kalshi_get_paced(
                         client,
@@ -2541,23 +2546,39 @@ async def sports_inventory() -> dict[str, Any]:
                     )
                     if r.status_code != 200:
                         cached_pair = _KALSHI_LAST_GOOD_SERIES.get(f"inv:{st}")
+                        err = f"HTTP {r.status_code} (stale_cache)" if cached_pair is not None else f"HTTP {r.status_code}"
+                        ka_timings.append((st, (time.monotonic() - t_s0) * 1000.0, err))
                         if cached_pair is not None:
-                            return group, st, cached_pair[0], cached_pair[1], f"HTTP {r.status_code} (stale_cache)"
-                        return group, st, 0, 0, f"HTTP {r.status_code}"
+                            return group, st, cached_pair[0], cached_pair[1], err
+                        return group, st, 0, 0, err
                     evs = r.json().get("events") or []
                     ev_n, mk_n = len(evs), sum(len(e.get("markets") or []) for e in evs)
                     _KALSHI_LAST_GOOD_SERIES[f"inv:{st}"] = (ev_n, mk_n)
+                    ka_timings.append((st, (time.monotonic() - t_s0) * 1000.0, None))
                     return group, st, ev_n, mk_n, None
                 except Exception as exc:
                     cached_pair = _KALSHI_LAST_GOOD_SERIES.get(f"inv:{st}")
+                    err = f"{exc} (stale_cache)" if cached_pair is not None else str(exc)
+                    ka_timings.append((st, (time.monotonic() - t_s0) * 1000.0, err))
                     if cached_pair is not None:
-                        return group, st, cached_pair[0], cached_pair[1], f"{exc} (stale_cache)"
-                    return group, st, 0, 0, str(exc)
+                        return group, st, cached_pair[0], cached_pair[1], err
+                    return group, st, 0, 0, err
 
-        pm_pages, counts = await asyncio.gather(
-            asyncio.gather(*[_fetch_pm_page(off) for off in range(0, 800, 200)]),
-            asyncio.gather(*[_count_series(g, s) for g, s in group_series]),
-        )
+        async def _run_pm_pages() -> list[tuple[int, Any]]:
+            nonlocal pm_pages_ms
+            t_pm0 = time.monotonic()
+            res = await asyncio.gather(*[_fetch_pm_page(off) for off in range(0, 800, 200)])
+            pm_pages_ms = round((time.monotonic() - t_pm0) * 1000.0, 1)
+            return list(res)
+
+        async def _run_kalshi_series() -> list[tuple[str, str, int, int, Optional[str]]]:
+            nonlocal kalshi_series_ms
+            t_ka0 = time.monotonic()
+            res = await asyncio.gather(*[_count_series(g, s) for g, s in group_series])
+            kalshi_series_ms = round((time.monotonic() - t_ka0) * 1000.0, 1)
+            return list(res)
+
+        pm_pages, counts = await asyncio.gather(_run_pm_pages(), _run_kalshi_series())
 
         seen_pm: set[str] = set()
         for offset, res in pm_pages:
@@ -2593,6 +2614,9 @@ async def sports_inventory() -> dict[str, Any]:
             ka_counts[g]["events"] += ev_n
             ka_counts[g]["markets"] += mk_n
 
+    slowest_ka = max(ka_timings, key=lambda x: x[1]) if ka_timings else None
+    ka_err_count = sum(1 for _, _, err in ka_timings if err)
+    total_ms = round((time.monotonic() - t_total_0) * 1000.0, 1)
     payload = {
         "cached": False,
         "cache_age_seconds": 0.0,
@@ -2604,6 +2628,16 @@ async def sports_inventory() -> dict[str, Any]:
             "market_prefixes": pm_prefixes,
             "single_game_player_props_available": False,
             "note": "Polymarket US lists season-long leaders/totals broadly; single-game player props are primarily on Kalshi v2.",
+        },
+        "timings_ms": {
+            "total_ms": total_ms,
+            "pm_pages_ms": pm_pages_ms,
+            "kalshi_series_ms": kalshi_series_ms,
+            "kalshi_series_count": len(ka_timings),
+            "kalshi_err_count": ka_err_count,
+            "kalshi_slowest_series": (
+                {"series": slowest_ka[0], "ms": round(slowest_ka[1], 1)} if slowest_ka else None
+            ),
         },
         "errors": errors,
         "timestamp": int(time.time()),

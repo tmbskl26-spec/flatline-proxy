@@ -22,6 +22,16 @@ router = APIRouter(tags=["flatline-v9-1-analytics"])
 HTTP_TIMEOUT = httpx.Timeout(8.0, connect=4.0)
 HEADERS = {"Accept": "application/json", "User-Agent": "FlatLinePro-Proxy/2.11"}
 
+_ANALYTICS_CLIENT: httpx.AsyncClient | None = None
+_ANALYTICS_LIMITS = httpx.Limits(max_keepalive_connections=20, max_connections=50, keepalive_expiry=30.0)
+
+
+def _get_analytics_client() -> httpx.AsyncClient:
+    global _ANALYTICS_CLIENT
+    if _ANALYTICS_CLIENT is None or _ANALYTICS_CLIENT.is_closed:
+        _ANALYTICS_CLIENT = httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS, limits=_ANALYTICS_LIMITS)
+    return _ANALYTICS_CLIENT
+
 
 def _kalshi_taker_fee(contracts: int, price: float) -> float:
     return math.ceil(0.07 * contracts * price * (1.0 - price) * 100.0) / 100.0
@@ -164,8 +174,8 @@ async def ops_arb_audit(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
             "exec_strategy": rec,
         }
 
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        audited = await asyncio.gather(*[_audit_one(client, p) for p in pairs[:10]])
+    client = _get_analytics_client()
+    audited = await asyncio.gather(*[_audit_one(client, p) for p in pairs[:10]])
 
     return {
         "count": len(audited),

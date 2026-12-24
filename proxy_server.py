@@ -30,6 +30,7 @@ async def _lifespan(_app: FastAPI):
             ("proxy_upgrades", "_UPGRADES_CLIENT"),
             ("ops_v9_0", "_OPS_CLIENT"),
             ("v9_16_mm_desk", "_MM_CLIENT"),
+            ("analytics_v9_1", "_ANALYTICS_CLIENT"),
         ):
             try:
                 mod = __import__(mod_name)
