@@ -74,6 +74,7 @@ _MM_STATE_META: dict[str, Any] = {
 }
 
 
+from mm_guards import clamp_fill_qty, passes_mm_screener_gate
 from fee_engine import get_pm_us_maker_fee_mult
 
 def _pm_us_maker_fee_mult() -> float:
@@ -631,13 +632,31 @@ async def mm_select_candidates(
     if True:
         async def _fetch_series(ser: str) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
             fee_info = await _get_series_fee_info(client, ser)
+            mkts: list[dict[str, Any]] = []
             try:
-                r = await client.get(
-                    f"{KALSHI_BASE}/markets",
-                    params={"series_ticker": ser, "status": "open", "limit": limit_per_series},
+                # Query /events with nested markets first so multi-strike crypto ladders
+                # expose their liquid ATM strikes instead of only the first 50 dead OTM rows.
+                r_ev = await client.get(
+                    f"{KALSHI_BASE}/events",
+                    params={
+                        "series_ticker": ser,
+                        "status": "open",
+                        "with_nested_markets": "true",
+                        "limit": min(25, max(10, limit_per_series // 2)),
+                    },
                 )
-                r.raise_for_status()
-                mkts = r.json().get("markets", [])
+                if r_ev.status_code == 200:
+                    for ev in (r_ev.json() or {}).get("events") or []:
+                        for m in ev.get("markets") or []:
+                            if str(m.get("status") or "").lower() in ("open", "active"):
+                                mkts.append(m)
+                if not mkts:
+                    r = await client.get(
+                        f"{KALSHI_BASE}/markets",
+                        params={"series_ticker": ser, "status": "open", "limit": limit_per_series},
+                    )
+                    r.raise_for_status()
+                    mkts = r.json().get("markets", [])
             except Exception:
                 mkts = []
             return ser, mkts, fee_info
@@ -920,15 +939,18 @@ async def mm_paper_tick(
             ) if yes_px is not None else False
 
             if taker_side == "no" and q_prev["quote_yes_enabled"] and yes_hit:
+                yes_fill_qty = clamp_fill_qty(eff_sz, float(entry["size"]), pos, "YES", float(entry["max_inventory"]))
+                if yes_fill_qty <= 0.0:
+                    continue
                 fill_px = float(q_prev["yes_bid_cents"])
-                fee_c = round(_kalshi_maker_fee_scaled(fill_qty, fill_px / 100.0, fm, has_mf) * 100.0, 2)
-                outcome = _apply_paper_fill(pos, side="YES", price_cents=fill_px, qty=fill_qty, fee_cents=fee_c, mid_at_fill_cents=mid_now)
+                fee_c = round(_kalshi_maker_fee_scaled(yes_fill_qty, fill_px / 100.0, fm, has_mf) * 100.0, 2)
+                outcome = _apply_paper_fill(pos, side="YES", price_cents=fill_px, qty=yes_fill_qty, fee_cents=fee_c, mid_at_fill_cents=mid_now)
                 rec = {
                     "ts": now_ts,
                     "trade_id": tid or f"paper-{now_ts}",
                     "ticker": tk,
                     "side": "YES",
-                    "qty": fill_qty,
+                    "qty": yes_fill_qty,
                     "price_cents": fill_px,
                     "fee_cents": fee_c,
                     "mid_cents": mid_now,
@@ -939,15 +961,18 @@ async def mm_paper_tick(
                 new_fills.append(rec)
             # If taker buys YES (taker_side == 'yes'), our resting NO bid (equivalent to YES ask) gets filled.
             elif taker_side == "yes" and q_prev["quote_no_enabled"] and no_hit:
+                no_fill_qty = clamp_fill_qty(eff_sz, float(entry["size"]), pos, "NO", float(entry["max_inventory"]))
+                if no_fill_qty <= 0.0:
+                    continue
                 fill_px = float(q_prev["no_bid_cents"])
-                fee_c = round(_kalshi_maker_fee_scaled(fill_qty, fill_px / 100.0, fm, has_mf) * 100.0, 2)
-                outcome = _apply_paper_fill(pos, side="NO", price_cents=fill_px, qty=fill_qty, fee_cents=fee_c, mid_at_fill_cents=mid_now)
+                fee_c = round(_kalshi_maker_fee_scaled(no_fill_qty, fill_px / 100.0, fm, has_mf) * 100.0, 2)
+                outcome = _apply_paper_fill(pos, side="NO", price_cents=fill_px, qty=no_fill_qty, fee_cents=fee_c, mid_at_fill_cents=mid_now)
                 rec = {
                     "ts": now_ts,
                     "trade_id": tid or f"paper-{now_ts}",
                     "ticker": tk,
                     "side": "NO",
-                    "qty": fill_qty,
+                    "qty": no_fill_qty,
                     "price_cents": fill_px,
                     "fee_cents": fee_c,
                     "mid_cents": mid_now,
@@ -1191,7 +1216,22 @@ async def mm_paper_auto_quote(req: AutoQuoteRequest) -> dict[str, Any]:
         top_live_check=12,
         limit_per_series=50,
     )
-    safe = [c for c in sel.get("candidates", []) if c.get("toxicity_status") == "SAFE"]
+    def _passes_gate(c: dict[str, Any]) -> bool:
+        mid = c.get("mid_cents")
+        if mid is None:
+            mid = c.get("last_price_cents", 50.0)
+        mins = c.get("minutes_to_expiry")
+        if mins is None and c.get("hours_to_close") is not None:
+            mins = float(c["hours_to_close"]) * 60.0
+        ok, _ = passes_mm_screener_gate(
+            c.get("ticker", ""),
+            float(mid),
+            mins,
+            c.get("yes_taker_pct"),
+        )
+        return ok
+
+    safe = [c for c in sel.get("candidates", []) if c.get("toxicity_status") == "SAFE" and _passes_gate(c)]
     chosen = list(safe[:req.top_n])
     used_fallback = False
 
@@ -1208,7 +1248,7 @@ async def mm_paper_auto_quote(req: AutoQuoteRequest) -> dict[str, Any]:
         )
         fb_safe = [
             c for c in fb_sel.get("candidates", [])
-            if c.get("toxicity_status") == "SAFE" and c.get("ticker") not in seen_tks
+            if c.get("toxicity_status") == "SAFE" and c.get("ticker") not in seen_tks and _passes_gate(c)
         ]
         if fb_safe:
             used_fallback = True
