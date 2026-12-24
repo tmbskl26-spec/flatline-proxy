@@ -216,7 +216,7 @@ table.eb tbody tr:hover{background:rgba(34,211,238,.055)}
 </div>
 <div class="sub" id="aOut" style="margin-top:10px"></div>
 <div class="grid g2" style="margin-top:8px">
-<div><label class="mut">Poly US Event/Market URL</label><input class="inp mono" id="aUrlP" type="url" value="https://polymarket.us/event/tec-mls-winner-2026-11-07-vwh" style="font-size:11px"></div>
+<div><label class="mut">Poly US Event/Market URL</label><input class="inp mono" id="aUrlP" type="url" value="https://polymarket.us/sports" style="font-size:11px"></div>
 <div><label class="mut">Kalshi Market URL</label><input class="inp mono" id="aUrlK" type="url" value="https://kalshi.com/markets/kxbtc15m" style="font-size:11px"></div>
 </div>
 <div class="row" style="margin-top:8px">
@@ -587,7 +587,7 @@ var BANKROLL=1000,KELLY_CAP=50;
 var TIERS=['All','Arbs & +EV','Low-Hold','Player Props','Games','Futures'];
 var PSTATS=['All','PTS','REB','AST','3PT','PRA','Pass Yds','Pass TDs','Rush Yds','Rec Yds','Rec','TD','Goal','Save','Protected Only'];
 var SP_EV=[
-{v:'Polymarket US',id:'tec-mls-winner-2026-11-07',sp:'Soccer',st:'Upcoming',kind:'Futures',t:'Major League Soccer Champion 2026',u:'https://polymarket.us/event/tec-mls-winner-2026-11-07-vwh',mk:[['tec-mls-winner-2026-11-07-vwh','Vancouver Whitecaps',.08,.09],['tec-mls-winner-2026-11-07-ner','New England Revolution',.04,.05]]}
+{v:'Polymarket US',id:'tec-mls-winner-2026-11-07',sp:'Soccer',st:'Upcoming',kind:'Futures',t:'Major League Soccer Champion 2026',u:'https://polymarket.us/sports',mk:[['tec-mls-winner-2026-11-07-vwh','Vancouver Whitecaps',.08,.09],['tec-mls-winner-2026-11-07-ner','New England Revolution',.04,.05]]}
 ];
 var CR_EV=[
 ['Kalshi','15m','KXBTC15M-26DEC180930-30','BTC up in next 15m',.49,.50,'https://kalshi.com/markets/kxbtc15m'],
@@ -606,7 +606,7 @@ function toast(m){var t=$('toast');if(!t)return;t.textContent=m;t.style.display=
 function getPx(){var v=store.get(K_PX);return v?v.trim().replace(/\/+$/,''):DEF_PX;}
 function setPx(u){u?store.set(K_PX,u.trim().replace(/\/+$/,'')):store.del(K_PX);}
 function kUrl(ser,ev){var s=String(ser||'').toLowerCase().replace(/[^a-z0-9-]/g,''),e=String(ev||'').toLowerCase().replace(/[^a-z0-9-]/g,'');return s?(e&&e!==s?'https://kalshi.com/markets/'+s+'/'+e:'https://kalshi.com/markets/'+s):'https://kalshi.com/markets';}
-function pUrl(ev,mk){var m=String(mk||'').trim(),e=String(ev||'').trim();if(m)return 'https://polymarket.us/market/'+encodeURIComponent(m);if(e)return 'https://polymarket.us/event/'+encodeURIComponent(e);return 'https://polymarket.us';}
+function pUrl(ev,mk){var e=String(ev||'').trim();if(/^(aec|atc|asc|tsc)-/i.test(e))e=e.replace(/^(aec|atc|asc|tsc)-/i,'').replace(/-v\d+$/i,'');if(e)return 'https://polymarket.us/event/'+encodeURIComponent(e);return 'https://polymarket.us/sports';}
 function kFee(c,p){return Math.ceil(.07*c*p*(1-p)*100)/100;}
 function pFee(c,p,r){var x=.0695*c*p*(1-p);return r?x*.3:x;}
 function bad(s){s=String(s||'').toLowerCase();return /mvecrosscategory|combo|parlay|politics|election|pope|nato|mars|warming|volcano|weather|mention|ipo|oscar|grammy|kxfusion|nuclear|fusion|\bhost\b|\bwho\b|career|endstreak|drought/.test(s);}
@@ -692,7 +692,7 @@ function buildBoardRows(){
     var tr=roi>0?1:(roi>=-2.5?3:5);
     var sp=detSp((a.event_title||'')+' '+(a.kalshi_ticker||'')+' '+(a.polymarket_slug||''));
     if(!sp)sp='Sports';
-    var up=a.poly_url||a.url_poly||pUrl(a.polymarket_slug||a.poly_slug,'');
+    var up=a.poly_url||a.url_poly||pUrl(a.polymarket_event_slug||a.polymarket_slug||a.poly_slug,'');
     var uk=a.kalshi_url||a.url_kalshi||kUrl(a.kalshi_series||String(a.kalshi_ticker||'').split('-')[0],a.kalshi_ticker);
     var pmLeg=a.legs&&a.legs.polymarket_us||{};
     var pAsk=pmLeg.vwap_price!=null?+pmLeg.vwap_price:.5;
@@ -1104,7 +1104,7 @@ if(items.length){
     var sp=detSp((a.event_title||'')+' '+(a.kalshi_ticker||'')+' '+(a.polymarket_slug||''));
     if(!sp)return;
     var pAsk=a.legs&&a.legs.polymarket_us&&a.legs.polymarket_us.vwap_price?+a.legs.polymarket_us.vwap_price:0;
-    var _ats=parseExpTs(a);SP_EV.unshift({v:'Polymarket US',id:id,sp:sp,st:(_ats>0&&_ats<=Date.now())?'Live':'Upcoming',ts:_ats,kind:'Games',arb:1,t:a.event_title||a.event||id,u:pUrl(a.polymarket_slug||a.poly_slug,''),mk:[[id,a.kalshi_title||'Matched Line',pAsk,pAsk]]});
+    var _ats=parseExpTs(a);SP_EV.unshift({v:'Polymarket US',id:id,sp:sp,st:(_ats>0&&_ats<=Date.now())?'Live':'Upcoming',ts:_ats,kind:'Games',arb:1,t:a.event_title||a.event||id,u:a.poly_url||a.url_poly||pUrl(a.polymarket_event_slug||a.polymarket_slug||a.poly_slug,''),mk:[[id,a.kalshi_title||'Matched Line',pAsk,pAsk]]});
     existing[id]=1;
   });
   rSp();
@@ -1113,7 +1113,7 @@ if(!items.length){st.textContent='0 fee-adjusted arbs returned right now (try ag
 st.textContent=items.length+' matched cross-venue arb(s) / low-hold(s) found!'+(d.cached?' (cached '+Math.round(d.cache_age_seconds||0)+'s)':'');
 window._arbItems=items.slice(0,20);ARB_BOARD=items.slice(0,25);rSp();
 list.innerHTML=window._arbItems.map(function(a,idx){
-var up=a.poly_url||a.url_poly||pUrl(a.polymarket_slug||a.poly_slug,''),uk=a.kalshi_url||a.url_kalshi||kUrl(a.kalshi_series||String(a.kalshi_ticker||'').split('-')[0],a.kalshi_ticker);
+var up=a.poly_url||a.url_poly||pUrl(a.polymarket_event_slug||a.polymarket_slug||a.poly_slug,''),uk=a.kalshi_url||a.url_kalshi||kUrl(a.kalshi_series||String(a.kalshi_ticker||'').split('-')[0],a.kalshi_ticker);
 var ttl=a.event_title||a.event||a.title||'Matched Event';
 var mk=a.market_kind?String(a.market_kind).replace(/_/g,' '):'';
 var ln=(a.line!==null&&a.line!==undefined&&a.line!=='')?(' · Line '+a.line):'';
@@ -1950,6 +1950,8 @@ $('csvBtn').onclick=function(){var csv='Date,Venue,Pick,EntryAsk,Spread,Fee,Clos
 if($('injBtn'))$('injBtn').onclick=checkInjuries;if($('injClr'))$('injClr').onclick=function(){$('injBox').style.display='none';};if($('bkBtn'))$('bkBtn').onclick=checkBook;if($('bkTopBtn'))$('bkTopBtn').onclick=checkKalshiTop5;if($('bkCmpBtn'))$('bkCmpBtn').onclick=checkDualBook;if($('opPfBtn'))$('opPfBtn').onclick=runPreflight;if($('rdBtn'))$('rdBtn').onclick=checkRulesDiff;if($('opStatBtn'))$('opStatBtn').onclick=runOpsStatus;if($('opWatchBtn'))$('opWatchBtn').onclick=runOpsWatch;if($('opGrdBtn'))$('opGrdBtn').onclick=runOpsGrader;if($('opRiskBtn'))$('opRiskBtn').onclick=runRiskGuard;if($('opAuditBtn'))$('opAuditBtn').onclick=runArbAudit;if($('opGradeBtn'))$('opGradeBtn').onclick=runGradeCard;if($('opAutoChk'))$('opAutoChk').onchange=toggleOpsAuto;['fvA','fvB','fvM'].forEach(function(i){var el=$(i);if(el)el.oninput=function(){var l=calcFvLocal();renderFv(l.fair,l.vig,l.mp,l.edge,'Local devig preview (click Fair Value for live proxy)');};});var _al=getAlRules();if($('alRoi'))$('alRoi').value=_al.min_net_roi_pct;if($('alDep'))$('alDep').value=_al.min_depth_usd;if($('alDip'))$('alDip').value=_al.min_dip_cents;if($('alSaveBtn'))$('alSaveBtn').onclick=saveAlRules;if($('alTestBtn'))$('alTestBtn').onclick=testAlerts;if($('csLogBtn'))$('csLogBtn').onclick=function(){logCrSp(null);};if($('csClrBtn'))$('csClrBtn').onclick=function(){setList(K_CSP,[]);rCrSp();toast('Cleared crypto sale-point log');};if($('gdLogBtn'))$('gdLogBtn').onclick=logGdSp;if($('gdClrBtn'))$('gdClrBtn').onclick=function(){setList(K_GSP,[]);rGdSp();toast('Cleared game dip log');};
 ['skVen','skMid','skQty','skFair','skInv','skHrs','skGam','skSpd'].forEach(function(i){var el=$(i);if(el){el.oninput=calcSkew;el.onchange=calcSkew;}});if($('calAddBtn'))$('calAddBtn').onclick=addCalRow;if($('calCsvBtn'))$('calCsvBtn').onclick=expCalCsv;if($('calJsonBtn'))$('calJsonBtn').onclick=expCalJson;if($('calImpBtn'))$('calImpBtn').onclick=function(){if($('calImpFile'))$('calImpFile').click();};if($('calImpFile'))$('calImpFile').onchange=impCalJson;if($('calClrBtn'))$('calClrBtn').onclick=clrCalRows;
 sr(rSp);sr(rGdSp);sr(cArb);sr(rCats);sr(cHedge);sr(calcSkew);sr(rCal);sr(rCr);sr(cCrProj);sr(rCrSp);sr(rSt);sr(cSt);sr(rLg);setTimeout(function(){try{runOpsStatus();}catch(e){}},2000);
+setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;if($('hgSimBtn'))$('hgSimBtn').onclick=runHedgeSim;if($('hgBtBtn'))$('hgBtBtn').onclick=runHedgeBacktest;if($('hgCalcBtn'))$('hgCalcBtn').onclick=runLiveHedgeCalc;if($('hgTkBtn'))$('hgTkBtn').onclick=runTickerHedgeCalc;if($('opClvBtn'))$('opClvBtn').onclick=runClvSnapshot;if($('opClvSyncBtn'))$('opClvSyncBtn').onclick=syncClvToSheet;if($('scanExtBtn'))$('scanExtBtn').onclick=scanExtArbs;if($('evScanBtn'))$('evScanBtn').onclick=runEvScan;if($('evAllBtn'))$('evAllBtn').onclick=runEvAllScan;if($('crEvScanBtn'))$('crEvScanBtn').onclick=runCryptoEvScan;if($('feCheckBtn'))$('feCheckBtn').onclick=runFeeCheck;if($('lsScanBtn'))$('lsScanBtn').onclick=runLongshotFade;if($('rtBtn'))$('rtBtn').onclick=runBestVenueRouter;if($('ldBtn'))$('ldBtn').onclick=runLadderArb;if($('flBtn'))$('flBtn').onclick=runFlowMonitor;if($('cfBtn'))$('cfBtn').onclick=runCalibratedFade;if($('mmSelBtn'))$('mmSelBtn').onclick=runMmSelect;if($('mmAutoBtn'))$('mmAutoBtn').onclick=runMmAutoQuote;if($('mmAutoTickBtn'))$('mmAutoTickBtn').onclick=toggleMmAutoTick;if($('mmQuoteBtn'))$('mmQuoteBtn').onclick=runMmQuote;if($('mmTickBtn'))$('mmTickBtn').onclick=runMmTick;if($('mmStateBtn'))$('mmStateBtn').onclick=runMmState;if($('mmDualBtn'))$('mmDualBtn').onclick=runMmDualCompare;if($('mmSyncBtn'))$('mmSyncBtn').onclick=runMmSync;if($('mmRefBtn'))$('mmRefBtn').onclick=runMmRefCheck;if($('mmResetBtn'))$('mmResetBtn').onclick=runMmReset;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
+}
 function runHedgeSim(){
   var pre=Math.max(10,Math.min(90,+($('hgPre')&&$('hgPre').value)||58));
   var dip=Math.max(2,Math.min(35,+($('hgDip')&&$('hgDip').value)||10));
@@ -2366,8 +2368,7 @@ function runBestVenueRouter(){
     out.innerHTML=html;
   }).catch(function(e){if(st)st.textContent='Router unavailable ('+(e&&e.message||'error')+').';});
 }
-setTimeout(function(){try{refLive();}catch(e){}try{loadSports();}catch(e){}},150);setTimeout(function(){try{scanArbs();}catch(e){}},900);setTimeout(function(){try{loadProps();}catch(e){}},1800);setTimeout(function(){try{loadInventory();}catch(e){}},2700);setTimeout(function(){try{loadCatalysts('');}catch(e){}},3200);if($('bmScanBtn'))$('bmScanBtn').onclick=loadBundlesMakers;if($('slLoadBtn'))$('slLoadBtn').onclick=loadDailySlate;if($('bmGroup'))$('bmGroup').onchange=function(){loadBundlesMakers();loadDailySlate();};if($('crRadBtn'))$('crRadBtn').onclick=loadCryptoRadar;if($('gtRunBtn'))$('gtRunBtn').onclick=runHitRateGate;if($('gtGolBtn'))$('gtGolBtn').onclick=runGoalieGate;if($('btPropBtn'))$('btPropBtn').onclick=runPropBacktest;if($('btCrBtn'))$('btCrBtn').onclick=runCryptoBacktest;if($('gdBtBtn'))$('gdBtBtn').onclick=runGameDipBacktest;if($('gdSimBtn'))$('gdSimBtn').onclick=runGameDipSim;if($('hgSimBtn'))$('hgSimBtn').onclick=runHedgeSim;if($('hgBtBtn'))$('hgBtBtn').onclick=runHedgeBacktest;if($('hgCalcBtn'))$('hgCalcBtn').onclick=runLiveHedgeCalc;if($('hgTkBtn'))$('hgTkBtn').onclick=runTickerHedgeCalc;if($('opClvBtn'))$('opClvBtn').onclick=runClvSnapshot;if($('opClvSyncBtn'))$('opClvSyncBtn').onclick=syncClvToSheet;if($('scanExtBtn'))$('scanExtBtn').onclick=scanExtArbs;if($('evScanBtn'))$('evScanBtn').onclick=runEvScan;if($('evAllBtn'))$('evAllBtn').onclick=runEvAllScan;if($('crEvScanBtn'))$('crEvScanBtn').onclick=runCryptoEvScan;if($('feCheckBtn'))$('feCheckBtn').onclick=runFeeCheck;if($('lsScanBtn'))$('lsScanBtn').onclick=runLongshotFade;if($('rtBtn'))$('rtBtn').onclick=runBestVenueRouter;if($('ldBtn'))$('ldBtn').onclick=runLadderArb;if($('flBtn'))$('flBtn').onclick=runFlowMonitor;if($('cfBtn'))$('cfBtn').onclick=runCalibratedFade;if($('mmSelBtn'))$('mmSelBtn').onclick=runMmSelect;if($('mmAutoBtn'))$('mmAutoBtn').onclick=runMmAutoQuote;if($('mmAutoTickBtn'))$('mmAutoTickBtn').onclick=toggleMmAutoTick;if($('mmQuoteBtn'))$('mmQuoteBtn').onclick=runMmQuote;if($('mmTickBtn'))$('mmTickBtn').onclick=runMmTick;if($('mmStateBtn'))$('mmStateBtn').onclick=runMmState;if($('mmDualBtn'))$('mmDualBtn').onclick=runMmDualCompare;if($('mmSyncBtn'))$('mmSyncBtn').onclick=runMmSync;if($('mmRefBtn'))$('mmRefBtn').onclick=runMmRefCheck;if($('mmResetBtn'))$('mmResetBtn').onclick=runMmReset;setTimeout(function(){try{loadBundlesMakers();loadDailySlate();}catch(e){}},3600);setTimeout(function(){try{loadCryptoRadar();}catch(e){}},4100);
-}
+window.flJump=flJump;window.loadPerpRef=loadPerpRef;window.loadStockPerpRef=loadStockPerpRef;window.loadStockRef=loadStockRef;
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}
 })();
 

@@ -1016,6 +1016,7 @@ async def scan_arbs(
                         continue
                     pm_by_cat[bucket][slug] = {
                         "slug": slug,
+                        "event_slug": ev_slug,
                         "title": title,
                         "category": bucket,
                         "tokens": _tokenize_title(f"{ev_title} {title}"),
@@ -1151,6 +1152,7 @@ async def scan_arbs(
                                 if (ka_suffix.startswith(pm_suffix[:3]) or pm_suffix.startswith(ka_suffix[:3])) or (pm_suffix in ka_sub):
                                     pm_rec = {
                                         "slug": mslug,
+                                        "event_slug": ev_slug,
                                         "title": mtitle,
                                         "event_title": ev_title,
                                         "category": "sports",
@@ -1172,6 +1174,7 @@ async def scan_arbs(
                             continue
                         ml_market = {
                             "slug": mslug,
+                            "event_slug": ev_slug,
                             "title": mtitle,
                             "event_title": ev_title,
                             "category": "sports",
@@ -1200,6 +1203,7 @@ async def scan_arbs(
                                 if _lines_match_strict(pm_spec, ka_spec):
                                     pm_st_rec = {
                                         "slug": mslug,
+                                        "event_slug": ev_slug,
                                         "title": mtitle,
                                         "event_title": ev_title,
                                         "category": "sports",
@@ -1381,6 +1385,12 @@ async def scan_arbs(
                     "event_title": pm["title"],
                     "kalshi_title": ka["title"],
                     "polymarket_slug": pm["slug"],
+                    "polymarket_event_slug": str(pm.get("event_slug") or "").strip() or None,
+                    "poly_url": (
+                        f"https://polymarket.us/event/{urllib.parse.quote(str(pm.get('event_slug')).strip(), safe='')}"
+                        if str(pm.get("event_slug") or "").strip()
+                        else "https://polymarket.us/sports"
+                    ),
                     "polymarket_side": pm_side,
                     "kalshi_ticker": ka["ticker"],
                     "kalshi_side": ka_side,
