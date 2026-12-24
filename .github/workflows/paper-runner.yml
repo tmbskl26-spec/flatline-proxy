@@ -1,0 +1,64 @@
+name: FlatLine Automated Paper Runner
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Scan and evaluate gate without posting paper quotes/ticks'
+        required: false
+        type: boolean
+        default: false
+      mm_series:
+        description: 'Comma-separated Kalshi series (defaults to $0 maker-fee series)'
+        required: false
+        type: string
+        default: 'KXBTCD,KXETHD,KXSOLD,KXNCAAWBGAME'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flatline-paper-runner
+  cancel-in-progress: false
+
+jobs:
+  paper-tick:
+    name: Tick paper MM desk & log scanners
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PROXY_BASE_URL: ${{ secrets.PROXY_BASE_URL || 'https://flatline-proxy.calmstone-6d76d6b8.westus2.azurecontainerapps.io' }}
+      ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+      EXECUTION_MODE: paper
+      DRY_RUN: ${{ inputs.dry_run || 'false' }}
+      MM_SERIES: ${{ inputs.mm_series || 'KXBTCD,KXETHD,KXSOLD,KXNCAAWBGAME' }}
+      MM_FILL_MODEL: strict
+      MM_QUEUE_HAIRCUT: '0.5'
+      MM_MIN_ACTIVE_QUOTES: '3'
+      MM_QUOTE_SIZE: '5'
+      MM_MAX_INVENTORY: '25'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install minimal dependency
+        run: python3 -m pip install --disable-pip-version-check --quiet httpx
+
+      - name: Run automated paper cycle
+        run: python3 paper_runner.py
+
+      - name: Upload paper cycle snapshot artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper-runner-snapshot-${{ github.run_number }}
+          path: data/paper-runner-*.json*
+          retention-days: 30

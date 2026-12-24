@@ -74,13 +74,11 @@ _MM_STATE_META: dict[str, Any] = {
 }
 
 
+from fee_engine import get_pm_us_maker_fee_mult
+
 def _pm_us_maker_fee_mult() -> float:
     """Configurable Polymarket US maker fee multiplier (default 0.0)."""
-    raw = os.getenv("PM_US_MAKER_FEE_MULT", "0.0").strip()
-    try:
-        return max(0.0, min(0.1, float(raw)))
-    except ValueError:
-        return 0.0
+    return get_pm_us_maker_fee_mult()
 
 
 def _build_mm_state_payload() -> dict[str, Any]:
@@ -834,7 +832,11 @@ async def mm_paper_quote(req: PaperQuoteRequest) -> dict[str, Any]:
 
 
 @router.post("/mm/paper/tick")
-async def mm_paper_tick(ticker: str | None = Query(None, description="Optional single ticker; omit to tick all")) -> dict[str, Any]:
+async def mm_paper_tick(
+    ticker: str | None = Query(None, description="Optional single ticker; omit to tick all"),
+    fill_model: str = Query("strict", pattern="^(strict|touch)$", description="strict requires trade-through + queue_haircut; touch uses legacy <= / >="),
+    queue_haircut: float = Query(0.5, ge=0.05, le=1.0, description="Fraction of traded print size assumed fillable behind queue in strict mode"),
+) -> dict[str, Any]:
     """Poll live prints & orderbook, simulate realistic maker fills, and refresh skewed quotes."""
     if ticker:
         tk = ticker.strip().upper()
@@ -845,10 +847,18 @@ async def mm_paper_tick(ticker: str | None = Query(None, description="Optional s
         targets = list(_MM_QUOTES.keys())
 
     if not targets:
-        return {"execution_mode": "paper", "ticked": 0, "new_fills": [], "desk": _build_desk_snapshot()}
+        return {
+            "execution_mode": "paper",
+            "fill_model": fill_model,
+            "queue_haircut": queue_haircut,
+            "ticked": 0,
+            "new_fills": [],
+            "desk": _build_desk_snapshot(),
+        }
 
     new_fills: list[dict[str, Any]] = []
     now_ts = int(time.time())
+    strict = fill_model == "strict"
 
     client = _get_mm_client()
     results = await asyncio.gather(
@@ -892,9 +902,24 @@ async def mm_paper_tick(ticker: str | None = Query(None, description="Optional s
             if sz <= 0.0:
                 continue
 
-            fill_qty = min(float(entry["size"]), sz)
-            # If taker sells YES (taker_side == 'no'), our resting YES bid gets filled when trade <= yes_bid
-            if taker_side == "no" and q_prev["quote_yes_enabled"] and yes_px is not None and yes_px <= q_prev["yes_bid_cents"]:
+            eff_sz = (sz * queue_haircut) if strict else sz
+            fill_qty = round(min(float(entry["size"]), eff_sz), 2)
+            if fill_qty <= 0.0:
+                continue
+            # If taker sells YES (taker_side == 'no'), our resting YES bid gets filled:
+            # strict mode requires trade-through (< yes_bid); touch mode accepts <= yes_bid.
+            yes_hit = (
+                yes_px < q_prev["yes_bid_cents"]
+                if strict
+                else yes_px <= q_prev["yes_bid_cents"]
+            ) if yes_px is not None else False
+            no_hit = (
+                yes_px > q_prev["yes_ask_cents"]
+                if strict
+                else yes_px >= q_prev["yes_ask_cents"]
+            ) if yes_px is not None else False
+
+            if taker_side == "no" and q_prev["quote_yes_enabled"] and yes_hit:
                 fill_px = float(q_prev["yes_bid_cents"])
                 fee_c = round(_kalshi_maker_fee_scaled(fill_qty, fill_px / 100.0, fm, has_mf) * 100.0, 2)
                 outcome = _apply_paper_fill(pos, side="YES", price_cents=fill_px, qty=fill_qty, fee_cents=fee_c, mid_at_fill_cents=mid_now)
@@ -907,12 +932,13 @@ async def mm_paper_tick(ticker: str | None = Query(None, description="Optional s
                     "price_cents": fill_px,
                     "fee_cents": fee_c,
                     "mid_cents": mid_now,
+                    "fill_model": fill_model,
                     **outcome,
                 }
                 _MM_FILLS.appendleft(rec)
                 new_fills.append(rec)
-            # If taker buys YES (taker_side == 'yes'), our resting NO bid (equivalent to YES ask) gets filled when yes_px >= yes_ask
-            elif taker_side == "yes" and q_prev["quote_no_enabled"] and yes_px is not None and yes_px >= q_prev["yes_ask_cents"]:
+            # If taker buys YES (taker_side == 'yes'), our resting NO bid (equivalent to YES ask) gets filled.
+            elif taker_side == "yes" and q_prev["quote_no_enabled"] and no_hit:
                 fill_px = float(q_prev["no_bid_cents"])
                 fee_c = round(_kalshi_maker_fee_scaled(fill_qty, fill_px / 100.0, fm, has_mf) * 100.0, 2)
                 outcome = _apply_paper_fill(pos, side="NO", price_cents=fill_px, qty=fill_qty, fee_cents=fee_c, mid_at_fill_cents=mid_now)
@@ -925,6 +951,7 @@ async def mm_paper_tick(ticker: str | None = Query(None, description="Optional s
                     "price_cents": fill_px,
                     "fee_cents": fee_c,
                     "mid_cents": mid_now,
+                    "fill_model": fill_model,
                     **outcome,
                 }
                 _MM_FILLS.appendleft(rec)
@@ -951,6 +978,8 @@ async def mm_paper_tick(ticker: str | None = Query(None, description="Optional s
     _save_mm_state()
     return {
         "execution_mode": "paper",
+        "fill_model": fill_model,
+        "queue_haircut": queue_haircut,
         "ticked": len(targets),
         "new_fills_count": len(new_fills),
         "new_fills": new_fills,

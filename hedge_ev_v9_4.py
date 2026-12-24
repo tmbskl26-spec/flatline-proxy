@@ -22,25 +22,30 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, Query
 
+from fee_engine import (
+    PM_US_REBATE_EXPIRY_UTC as PM_REBATE_END,
+    compute_venue_fee_usd,
+    fee_meta_summary,
+    infer_series_maker_fee,
+    kalshi_maker_fee_usd,
+    kalshi_taker_fee_usd,
+    pm_us_taker_fee_usd,
+)
+
 router = APIRouter(tags=["flatline-v9-4-hedge-ev"])
 
 KALSHI_BASE = "https://api.elections.kalshi.com/trade-api/v2"
 ODDS_API_BASE = "https://api.the-odds-api.com/v4"
 HTTP_TIMEOUT = httpx.Timeout(12.0, connect=4.0)
 HEADERS = {"Accept": "application/json", "User-Agent": "FlatLinePro-Proxy/2.14"}
-PM_REBATE_END = datetime(2027, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
 
 
 def _kalshi_taker_fee(contracts: float, price: float) -> float:
-    if contracts <= 0 or price <= 0.0 or price >= 1.0:
-        return 0.0
-    return math.ceil(0.07 * contracts * price * (1.0 - price) * 100.0 - 1e-12) / 100.0
+    return kalshi_taker_fee_usd(contracts, price, fee_multiplier=1.0)
 
 
 def _kalshi_taker_fee_scaled(contracts: float, price: float, fee_multiplier: float = 1.0) -> float:
-    if contracts <= 0 or price <= 0.0 or price >= 1.0:
-        return 0.0
-    return math.ceil(0.07 * fee_multiplier * contracts * price * (1.0 - price) * 100.0 - 1e-12) / 100.0
+    return kalshi_taker_fee_usd(contracts, price, fee_multiplier=fee_multiplier)
 
 
 def _kalshi_maker_fee_scaled(
@@ -49,9 +54,12 @@ def _kalshi_maker_fee_scaled(
     fee_multiplier: float = 1.0,
     has_maker_fee: bool = False,
 ) -> float:
-    if not has_maker_fee or contracts <= 0 or price <= 0.0 or price >= 1.0:
-        return 0.0
-    return 0.0175 * fee_multiplier * contracts * price * (1.0 - price)
+    return kalshi_maker_fee_usd(
+        contracts,
+        price,
+        fee_multiplier=fee_multiplier,
+        has_maker_fee=has_maker_fee,
+    )
 
 
 _SERIES_FEE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -81,21 +89,28 @@ async def _get_series_fee_info(client: httpx.AsyncClient, series_ticker: str) ->
 
 
 def _pm_us_taker_fee(contracts: float, price: float) -> float:
-    if contracts <= 0 or price <= 0.0 or price >= 1.0:
-        return 0.0
-    base = 0.0695 * contracts * price * (1.0 - price)
-    now = datetime.now(timezone.utc)
-    if now < PM_REBATE_END:
-        return round(base * 0.30, 4)
-    return round(base, 4)
+    return pm_us_taker_fee_usd(contracts, price)
 
 
-def _fee(venue: str, contracts: float, price: float, fee_mode: str) -> float:
-    if fee_mode == "maker":
-        return 0.0
-    if venue == "polymarket_us":
-        return _pm_us_taker_fee(contracts, price)
-    return _kalshi_taker_fee(contracts, price)
+def _fee(
+    venue: str,
+    contracts: float,
+    price: float,
+    fee_mode: str,
+    *,
+    fee_multiplier: float = 1.0,
+    has_maker_fee: bool | None = None,
+    series: str | None = None,
+) -> float:
+    return compute_venue_fee_usd(
+        venue,
+        contracts,
+        price,
+        fee_mode,
+        fee_multiplier=fee_multiplier,
+        has_maker_fee=has_maker_fee,
+        series=series,
+    )
 
 
 def _to_cents(val: Any) -> float | None:
@@ -141,13 +156,16 @@ async def hedge_live_calc(
     current_yes_cents: float = Query(68.0, ge=1.0, le=99.0, description="Current price of your original side in cents"),
     venue: str = Query("kalshi", pattern="^(kalshi|polymarket_us)$"),
     fee_mode: str = Query("maker", pattern="^(maker|taker)$"),
+    series: str = Query("KXNBAGAME", description="Kalshi series ticker for accurate maker/taker fee scaling"),
+    fee_multiplier: float = Query(1.0, ge=0.0, le=5.0),
 ) -> dict[str, Any]:
     """Compute exact fee-adjusted hedging options for an open binary position."""
     entry_p = entry_cents / 100.0
     cur_p = current_yes_cents / 100.0
     opp_p = max(0.01, min(0.99, 1.0 - cur_p))  # Price to buy opposite side
     contracts = stake_usd / entry_p
-    fee_in = _fee(venue, contracts, entry_p, fee_mode)
+    has_mf = infer_series_maker_fee(series) if venue == "kalshi" else False
+    fee_in = _fee(venue, contracts, entry_p, fee_mode, fee_multiplier=fee_multiplier, has_maker_fee=has_mf, series=series)
     total_in = stake_usd + fee_in
 
     # A) Hold to settlement (no hedge)
@@ -157,22 +175,22 @@ async def hedge_live_calc(
     # B) Equal-Profit Lock (buy same number of opposite contracts)
     h_ctr_eq = contracts
     h_cost_eq = h_ctr_eq * opp_p
-    h_fee_eq = _fee(venue, h_ctr_eq, opp_p, fee_mode)
+    h_fee_eq = _fee(venue, h_ctr_eq, opp_p, fee_mode, fee_multiplier=fee_multiplier, has_maker_fee=has_mf, series=series)
     locked_pnl_eq = round(contracts - total_in - h_cost_eq - h_fee_eq, 2)
 
     # C) Free-Roll Hedge (buy enough opposite contracts so if original loses, net P/L = $0)
     # Solve: h * (1 - opp_p - fee_rate) = total_in
-    per_ctr_profit_opp = max(0.01, 1.0 - opp_p - (_fee(venue, 1.0, opp_p, fee_mode)))
+    per_ctr_profit_opp = max(0.01, 1.0 - opp_p - _fee(venue, 1.0, opp_p, fee_mode, fee_multiplier=fee_multiplier, has_maker_fee=has_mf, series=series))
     h_ctr_fr = min(contracts, total_in / per_ctr_profit_opp)
     h_cost_fr = h_ctr_fr * opp_p
-    h_fee_fr = _fee(venue, h_ctr_fr, opp_p, fee_mode)
+    h_fee_fr = _fee(venue, h_ctr_fr, opp_p, fee_mode, fee_multiplier=fee_multiplier, has_maker_fee=has_mf, series=series)
     fr_if_orig_wins = round(contracts - total_in - h_cost_fr - h_fee_fr, 2)
     fr_if_orig_loses = round(h_ctr_fr - total_in - h_cost_fr - h_fee_fr, 2)
 
     # D) Partial 50% Lock (hedge half the position)
     h_ctr_half = contracts * 0.5
     h_cost_half = h_ctr_half * opp_p
-    h_fee_half = _fee(venue, h_ctr_half, opp_p, fee_mode)
+    h_fee_half = _fee(venue, h_ctr_half, opp_p, fee_mode, fee_multiplier=fee_multiplier, has_maker_fee=has_mf, series=series)
     half_if_orig_wins = round(contracts - total_in - h_cost_half - h_fee_half, 2)
     half_if_orig_loses = round(h_ctr_half - total_in - h_cost_half - h_fee_half, 2)
 
@@ -183,6 +201,7 @@ async def hedge_live_calc(
         "ok": True,
         "venue": venue,
         "fee_mode": fee_mode,
+        "fee_meta": fee_meta_summary(series if venue == "kalshi" else None),
         "position": {
             "entry_cents": entry_cents,
             "current_cents": current_yes_cents,
@@ -244,6 +263,11 @@ def _eval_strategies_on_path(
     venue: str,
     fee_mode: str,
     dip_trigger_c: float | None = None,
+    *,
+    fee_multiplier: float = 1.0,
+    has_maker_fee: bool | None = None,
+    series: str | None = None,
+    stop_loss_is_taker: bool = True,
 ) -> dict[str, float]:
     """
     Evaluate 5 hedging strategies on a single in-game price path (in cents):
@@ -267,9 +291,20 @@ def _eval_strategies_on_path(
             return {"filled": 0.0}
         start_idx = entered + 1
 
+    def _leg_fee(qty: float, price: float, mode: str | None = None) -> float:
+        return _fee(
+            venue,
+            qty,
+            price,
+            mode or fee_mode,
+            fee_multiplier=fee_multiplier,
+            has_maker_fee=has_maker_fee,
+            series=series,
+        )
+
     entry_p = actual_entry_c / 100.0
     contracts = stake_usd / entry_p
-    fee_in = _fee(venue, contracts, entry_p, fee_mode)
+    fee_in = _leg_fee(contracts, entry_p)
     total_in = stake_usd + fee_in
     settle_win = 1.0 if win else 0.0
 
@@ -295,7 +330,7 @@ def _eval_strategies_on_path(
     # 2. Equal-Profit Lock (100% opposite at tp1)
     if hit_tp1_px is not None:
         opp_p = max(0.01, min(0.99, 1.0 - hit_tp1_px / 100.0))
-        h_fee = _fee(venue, contracts, opp_p, fee_mode)
+        h_fee = _leg_fee(contracts, opp_p)
         pnl_equal = contracts - total_in - (contracts * opp_p) - h_fee
     else:
         pnl_equal = pnl_hold
@@ -303,17 +338,18 @@ def _eval_strategies_on_path(
     # 3. Free-Roll (recover total_in if loss, at tp1)
     if hit_tp1_px is not None:
         opp_p = max(0.01, min(0.99, 1.0 - hit_tp1_px / 100.0))
-        per_ctr = max(0.01, 1.0 - opp_p - _fee(venue, 1.0, opp_p, fee_mode))
+        per_ctr = max(0.01, 1.0 - opp_p - _leg_fee(1.0, opp_p))
         h_ctr = min(contracts, total_in / per_ctr)
-        h_fee = _fee(venue, h_ctr, opp_p, fee_mode)
+        h_fee = _leg_fee(h_ctr, opp_p)
         pnl_free = (contracts * settle_win) + (h_ctr * (1.0 - settle_win)) - total_in - (h_ctr * opp_p) - h_fee
     else:
         pnl_free = pnl_hold
 
-    # 4. Stop-Loss Bailout (hedge 100% at sl_px)
+    # 4. Stop-Loss Bailout (crosses spread -> taker fee when stop_loss_is_taker=True)
     if hit_sl_px is not None:
         opp_p = max(0.01, min(0.99, 1.0 - hit_sl_px / 100.0))
-        h_fee = _fee(venue, contracts, opp_p, fee_mode)
+        sl_mode = "taker" if stop_loss_is_taker else fee_mode
+        h_fee = _leg_fee(contracts, opp_p, mode=sl_mode)
         pnl_sl = contracts - total_in - (contracts * opp_p) - h_fee
     else:
         pnl_sl = pnl_hold
@@ -326,11 +362,11 @@ def _eval_strategies_on_path(
     if hit_tp1_px is not None:
         opp1 = max(0.01, min(0.99, 1.0 - hit_tp1_px / 100.0))
         h1_ctr = contracts * 0.5
-        h1_cost = h1_ctr * opp1 + _fee(venue, h1_ctr, opp1, fee_mode)
+        h1_cost = h1_ctr * opp1 + _leg_fee(h1_ctr, opp1)
     if hit_tp2_px is not None:
         opp2 = max(0.01, min(0.99, 1.0 - hit_tp2_px / 100.0))
         h2_ctr = contracts * 0.5
-        h2_cost = h2_ctr * opp2 + _fee(venue, h2_ctr, opp2, fee_mode)
+        h2_cost = h2_ctr * opp2 + _leg_fee(h2_ctr, opp2)
     pnl_ladder = (contracts * settle_win) + ((h1_ctr + h2_ctr) * (1.0 - settle_win)) - total_in - h1_cost - h2_cost
 
     return {
@@ -404,6 +440,7 @@ async def simulate_hedge_strategies(
     stake_usd: float = Query(25.0, ge=1.0, le=500.0),
     venue: str = Query("kalshi", pattern="^(kalshi|polymarket_us)$"),
     fee_mode: str = Query("maker", pattern="^(maker|taker)$"),
+    series: str = Query("KXNBAGAME", description="Kalshi series ticker for fee schedule"),
     paths: int = Query(1000, ge=200, le=3000),
     vol_per_step: float = Query(0.22, ge=0.05, le=0.55),
     edge_cents: float = Query(0.0, ge=-15.0, le=15.0, description="True probability edge over market price in cents"),
@@ -418,6 +455,7 @@ async def simulate_hedge_strategies(
     edge_logit = _logit(p_true_0) - _logit(p0)
     dip_trigger_c = max(2.0, pregame_cents - dip_cents) if entry_mode == "dip" else None
     steps = 48  # ~48 3-minute decision intervals throughout a game
+    has_mf = infer_series_maker_fee(series) if venue == "kalshi" else False
 
     filled_rows: list[dict[str, float]] = []
     for _ in range(paths):
@@ -430,7 +468,17 @@ async def simulate_hedge_strategies(
         # Draw settlement strictly from terminal probability (no hindsight drift leak)
         win = rng.random() < _sigmoid(x + edge_logit)
         res = _eval_strategies_on_path(
-            path_c, win, pregame_cents, stake_usd, hedge_trigger_cents, sl_cents, venue, fee_mode, dip_trigger_c
+            path_c,
+            win,
+            pregame_cents,
+            stake_usd,
+            hedge_trigger_cents,
+            sl_cents,
+            venue,
+            fee_mode,
+            dip_trigger_c,
+            has_maker_fee=has_mf,
+            series=series,
         )
         if res.get("filled", 0.0) > 0:
             filled_rows.append(res)
@@ -465,6 +513,7 @@ async def simulate_hedge_strategies(
             "hit_stop_loss": sl_rate,
         },
         "best_risk_adjusted": summary[0]["strategy"] if summary else None,
+        "fee_meta": fee_meta_summary(series if venue == "kalshi" else None),
         "strategies": summary,
         "note": "Driftless logit martingale simulation across all 5 strategies (zero look-ahead bias). Run /backtest/hedge-strategies for real Kalshi candlesticks.",
         "timestamp": int(time.time()),
@@ -489,13 +538,18 @@ async def backtest_hedge_strategies(
     """Replay settled Kalshi v2 1-minute candlesticks to compare all 5 hedging strategies."""
     ser = series.strip().upper()
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        r = await client.get(
-            f"{KALSHI_BASE}/markets",
-            params={"series_ticker": ser, "status": "settled", "limit": 100},
+        fee_info, r = await asyncio.gather(
+            _get_series_fee_info(client, ser),
+            client.get(
+                f"{KALSHI_BASE}/markets",
+                params={"series_ticker": ser, "status": "settled", "limit": 100},
+            ),
         )
         if r.status_code != 200:
             return {"ok": False, "error": f"Kalshi HTTP {r.status_code}", "strategies": []}
         raw_mkts = r.json().get("markets") or []
+        fm = float(fee_info.get("fee_multiplier") or 1.0)
+        has_mf = bool(fee_info.get("has_maker_fee"))
 
         seen: set[str] = set()
         candidates: list[dict[str, Any]] = []
@@ -544,6 +598,9 @@ async def backtest_hedge_strategies(
                     "kalshi",
                     fee_mode,
                     dip_trig,
+                    fee_multiplier=fm,
+                    has_maker_fee=has_mf,
+                    series=ser,
                 )
                 if res_s.get("filled", 0.0) <= 0:
                     return None
@@ -570,6 +627,7 @@ async def backtest_hedge_strategies(
             "fee_mode": fee_mode,
         },
         "best_risk_adjusted": summary[0]["strategy"] if summary else None,
+        "fee_meta": fee_meta_summary(ser, fee_info),
         "strategies": summary,
         "timestamp": int(time.time()),
     }

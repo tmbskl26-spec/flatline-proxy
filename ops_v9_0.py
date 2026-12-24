@@ -17,6 +17,8 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, HTTPException, Query
 
+from fee_engine import PM_US_REBATE_EXPIRY_UTC as PM_REBATE_END, get_pm_us_maker_fee_mult, get_pm_us_rebate_status
+
 router = APIRouter(tags=["flatline-v9-0-ops"])
 
 KALSHI_BASE = "https://api.elections.kalshi.com/trade-api/v2"
@@ -29,7 +31,6 @@ ESPN_SCOREBOARD = {
 }
 HTTP_TIMEOUT = httpx.Timeout(8.0, connect=4.0)
 HEADERS = {"Accept": "application/json", "User-Agent": "FlatLinePro-Proxy/2.11"}
-PM_REBATE_END = datetime(2027, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
 
 
 def _best_cents(raw: Any) -> float | None:
@@ -63,7 +64,6 @@ def _get_ops_client() -> httpx.AsyncClient:
 @router.get("/ops/status")
 async def ops_status() -> dict[str, Any]:
     """Runtime security & execution posture snapshot (never exposes secret values)."""
-    from proxy_upgrades import get_pm_us_rebate_status
     allowed = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
     now = datetime.now(timezone.utc)
     days_left = max(0.0, (PM_REBATE_END - now).total_seconds() / 86400.0)
@@ -71,10 +71,7 @@ async def ops_status() -> dict[str, Any]:
     mm_path = os.getenv("MM_STATE_PATH", "/tmp/flatline_mm_state.json").strip() or "/tmp/flatline_mm_state.json"
     mm_blob_configured = bool(os.getenv("MM_STATE_BLOB_URL", "").strip())
     mm_backend = "azure_blob" if mm_blob_configured else ("tmp" if mm_path.startswith("/tmp/") else "file")
-    try:
-        pm_maker_mult = max(0.0, min(0.1, float(os.getenv("PM_US_MAKER_FEE_MULT", "0.0").strip())))
-    except ValueError:
-        pm_maker_mult = 0.0
+    pm_maker_mult = get_pm_us_maker_fee_mult()
     return {
         "version": FLATLINE_VERSION,
         "execution_mode": os.getenv("EXECUTION_MODE", "paper"),

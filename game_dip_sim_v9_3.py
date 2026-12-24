@@ -17,6 +17,13 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, Query
 
+from fee_engine import (
+    fee_meta_summary,
+    infer_series_maker_fee,
+    kalshi_maker_fee_usd,
+    kalshi_taker_fee_usd,
+)
+
 router = APIRouter(tags=["flatline-v9-3-game-dip-sim"])
 
 KALSHI_BASE = "https://api.elections.kalshi.com/trade-api/v2"
@@ -24,8 +31,22 @@ HTTP_TIMEOUT = httpx.Timeout(12.0, connect=4.0)
 HEADERS = {"Accept": "application/json", "User-Agent": "FlatLinePro-Proxy/2.13"}
 
 
-def _kalshi_taker_fee(contracts: float, price: float) -> float:
-    return math.ceil(0.07 * contracts * price * (1.0 - price) * 100.0) / 100.0
+def _kalshi_taker_fee(contracts: float, price: float, fee_multiplier: float = 1.0) -> float:
+    return kalshi_taker_fee_usd(contracts, price, fee_multiplier=fee_multiplier)
+
+
+def _kalshi_maker_fee(
+    contracts: float,
+    price: float,
+    fee_multiplier: float = 1.0,
+    has_maker_fee: bool = False,
+) -> float:
+    return kalshi_maker_fee_usd(
+        contracts,
+        price,
+        fee_multiplier=fee_multiplier,
+        has_maker_fee=has_maker_fee,
+    )
 
 
 def _to_cents(val: Any) -> float | None:
@@ -57,8 +78,16 @@ def _replay_one_game(
     fee_mode: str,
     min_open_cents: float,
     max_open_cents: float,
+    *,
+    fill_model: str = "strict",
+    fee_multiplier: float = 1.0,
+    has_maker_fee: bool = False,
 ) -> dict[str, Any] | None:
-    """Replay a single game's 1-minute candlesticks for a dip-buy rule."""
+    """Replay a single game's 1-minute candlesticks for a dip-buy rule.
+
+    fill_model='strict' requires strict trade-through (< / >) for maker fills
+    and charges taker fee on STOP_LOSS market-exit bailouts.
+    """
     bars: list[tuple[int, float, float, float, float]] = []
     for c in candles:
         ts = int(c.get("end_period_ts") or 0)
@@ -86,10 +115,12 @@ def _replay_one_game(
 
     entered_idx = None
     entry_c = trigger_c
+    strict = fill_model == "strict"
     for i, b in enumerate(bars):
-        # Maker fills when trade/bid touches or crosses trigger; taker fills when ask touches trigger
+        # Maker fills: strict requires trade-through (< trigger); touch accepts <= trigger
         check_px = b[3] if fee_mode == "maker" else b[4]
-        if check_px <= trigger_c:
+        hit = (check_px < trigger_c) if (fee_mode == "maker" and strict) else (check_px <= trigger_c)
+        if hit:
             entered_idx = i
             entry_c = trigger_c if fee_mode == "maker" else min(99.0, max(1.0, b[4]))
             break
@@ -116,7 +147,8 @@ def _replay_one_game(
 
     for b in bars[entered_idx + 1:]:
         ts, _mid, bid_hi, bid_lo, _ask_lo = b
-        if bid_hi >= tp_c:
+        tp_hit = (bid_hi > tp_c) if (fee_mode == "maker" and strict) else (bid_hi >= tp_c)
+        if tp_hit:
             exit_c = tp_c
             exit_reason = "TAKE_PROFIT"
             exit_ts = ts
@@ -130,10 +162,25 @@ def _replay_one_game(
     entry_p = entry_c / 100.0
     exit_p = exit_c / 100.0
     contracts = stake_usd / entry_p
-    fee_in = 0.0 if fee_mode == "maker" else _kalshi_taker_fee(contracts, entry_p)
+    fee_in = (
+        _kalshi_maker_fee(contracts, entry_p, fee_multiplier, has_maker_fee)
+        if fee_mode == "maker"
+        else _kalshi_taker_fee(contracts, entry_p, fee_multiplier)
+    )
     fee_out = 0.0
-    if fee_mode != "maker" and exit_reason in ("TAKE_PROFIT", "STOP_LOSS"):
-        fee_out = _kalshi_taker_fee(contracts, exit_p)
+    if exit_reason == "TAKE_PROFIT":
+        fee_out = (
+            _kalshi_maker_fee(contracts, exit_p, fee_multiplier, has_maker_fee)
+            if fee_mode == "maker"
+            else _kalshi_taker_fee(contracts, exit_p, fee_multiplier)
+        )
+    elif exit_reason == "STOP_LOSS":
+        # Stop-loss exits cross the spread in strict mode -> charge taker fee
+        fee_out = (
+            _kalshi_taker_fee(contracts, exit_p, fee_multiplier)
+            if (strict or fee_mode != "maker")
+            else _kalshi_maker_fee(contracts, exit_p, fee_multiplier, has_maker_fee)
+        )
     fees = round(fee_in + fee_out, 2)
     gross_pnl = contracts * (exit_p - entry_p)
     net_pnl = round(gross_pnl - fees, 2)
@@ -162,19 +209,27 @@ async def backtest_game_dip(
     sl_cents: float = Query(10.0, ge=0.0, le=50.0, description="0 disables stop-loss"),
     stake_usd: float = Query(25.0, ge=1.0, le=500.0),
     fee_mode: str = Query("maker", pattern="^(maker|taker)$"),
+    fill_model: str = Query("strict", pattern="^(strict|touch)$", description="strict requires trade-through + taker SL fee"),
     min_open_cents: float = Query(35.0, ge=5.0, le=90.0),
     max_open_cents: float = Query(85.0, ge=10.0, le=95.0),
 ) -> dict[str, Any]:
     """Replay settled Kalshi game 1-minute candlesticks for a dip-buy -> rebound rule."""
+    from hedge_ev_v9_4 import _get_series_fee_info
+
     ser = series.strip().upper()
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        r = await client.get(
-            f"{KALSHI_BASE}/markets",
-            params={"series_ticker": ser, "status": "settled", "limit": min(100, games * 4)},
+        fee_info, r = await asyncio.gather(
+            _get_series_fee_info(client, ser),
+            client.get(
+                f"{KALSHI_BASE}/markets",
+                params={"series_ticker": ser, "status": "settled", "limit": min(100, games * 4)},
+            ),
         )
         if r.status_code != 200:
             return {"ok": False, "error": f"Kalshi markets HTTP {r.status_code}", "trades": []}
         raw_mkts = r.json().get("markets") or []
+        fm = float(fee_info.get("fee_multiplier") or 1.0)
+        has_mf = bool(fee_info.get("has_maker_fee"))
 
         # Pick unique event tickers (favor YES-settled/active side cleanly, avoid double-counting both teams)
         seen_events: set[str] = set()
@@ -211,6 +266,9 @@ async def backtest_game_dip(
                     fee_mode,
                     min_open_cents,
                     max_open_cents,
+                    fill_model=fill_model,
+                    fee_multiplier=fm,
+                    has_maker_fee=has_mf,
                 )
                 if rep is None:
                     return None
@@ -243,6 +301,8 @@ async def backtest_game_dip(
         "ok": True,
         "series": ser,
         "fee_mode": fee_mode,
+        "fill_model": fill_model,
+        "fee_meta": fee_meta_summary(ser, fee_info),
         "params": {
             "dip_cents": dip_cents,
             "tp_cents": tp_cents,
@@ -290,6 +350,7 @@ async def simulate_game_dip(
     sl_cents: float = Query(10.0, ge=0.0, le=50.0),
     stake_usd: float = Query(25.0, ge=1.0, le=500.0),
     fee_mode: str = Query("maker", pattern="^(maker|taker)$"),
+    series: str = Query("KXNBAGAME", description="Kalshi series ticker for maker fee schedule"),
     paths: int = Query(1000, ge=100, le=3000),
     vol_per_step: float = Query(0.22, ge=0.05, le=0.60, description="In-game logit volatility per step"),
     seed: int = Query(42),
@@ -311,8 +372,10 @@ async def simulate_game_dip(
     pnls_maker: list[float] = []
     pnls_taker: list[float] = []
 
+    has_mf = infer_series_maker_fee(series)
     contracts = stake_usd / entry_p
     fee_in_taker = _kalshi_taker_fee(contracts, entry_p)
+    fee_in_maker = _kalshi_maker_fee(contracts, entry_p, 1.0, has_mf)
 
     for _ in range(paths):
         # Draw true settlement from pre-game implied probability
@@ -357,7 +420,12 @@ async def simulate_game_dip(
         exit_p = exit_c / 100.0
         gross = contracts * (exit_p - entry_p)
         fee_out_taker = _kalshi_taker_fee(contracts, exit_p) if exited else 0.0
-        pnls_maker.append(gross)
+        fee_out_maker = (
+            _kalshi_taker_fee(contracts, exit_p)
+            if (exited and exit_c <= sl_c and sl_c > 0)
+            else (_kalshi_maker_fee(contracts, exit_p, 1.0, has_mf) if exited else 0.0)
+        )
+        pnls_maker.append(gross - fee_in_maker - fee_out_maker)
         pnls_taker.append(gross - fee_in_taker - fee_out_taker)
 
     fill_rate = (fills / paths) * 100.0
@@ -368,8 +436,10 @@ async def simulate_game_dip(
 
     return {
         "ok": True,
+        "series": series.strip().upper(),
         "paths": paths,
         "fee_mode": fee_mode,
+        "fee_meta": fee_meta_summary(series),
         "params": {
             "pregame_cents": pregame_cents,
             "trigger_cents": round(trigger_c, 2),

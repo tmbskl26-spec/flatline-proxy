@@ -42,11 +42,17 @@ _BT_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 CACHE_TTL_SEC = 180.0
 
 
-def _kalshi_fee_usd(contracts: float, price_dollars: float, fee_mode: str) -> float:
-    if fee_mode == "maker":
-        return 0.0
+def _kalshi_fee_usd(
+    contracts: float,
+    price_dollars: float,
+    fee_mode: str,
+    sport: str | None = None,
+) -> float:
+    from fee_engine import compute_venue_fee_usd
+
     p = max(0.01, min(0.99, price_dollars))
-    return round(0.07 * contracts * p * (1.0 - p), 4)
+    series = "KXNBAPTS" if (sport or "").lower() == "nba" else ("KXNHLPTS" if (sport or "").lower() == "nhl" else None)
+    return compute_venue_fee_usd("kalshi", contracts, p, fee_mode, series=series)
 
 
 def _max_drawdown(equity: list[float]) -> float:
@@ -149,7 +155,7 @@ async def backtest_prop(
     rows.reverse()
     p = entry_cents / 100.0
     contracts = stake_usd / p
-    fee_per_trade = _kalshi_fee_usd(contracts, p, fee_mode)
+    fee_per_trade = _kalshi_fee_usd(contracts, p, fee_mode, sport=sport)
 
     wins = 0
     losses = 0

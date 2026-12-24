@@ -29,6 +29,16 @@ from hedge_ev_v9_4 import (
 
 router = APIRouter(tags=["flatline-v9-9-edges"])
 
+_EDGES_CLIENT: httpx.AsyncClient | None = None
+_EDGES_LIMITS = httpx.Limits(max_keepalive_connections=20, max_connections=50, keepalive_expiry=30.0)
+
+
+def _get_edges_client() -> httpx.AsyncClient:
+    global _EDGES_CLIENT
+    if _EDGES_CLIENT is None or _EDGES_CLIENT.is_closed:
+        _EDGES_CLIENT = httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS, limits=_EDGES_LIMITS)
+    return _EDGES_CLIENT
+
 _SCAN_SERIES = [
     "KXNBAGAME",
     "KXNHLGAME",
@@ -108,8 +118,8 @@ async def market_fee_check(
     tk = ticker.strip().upper()
     ser = tk.split("-", 1)[0]
     p = price_cents / 100.0
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        info = await _get_series_fee_info(client, ser)
+    client = _get_edges_client()
+    info = await _get_series_fee_info(client, ser)
     mult = float(info.get("fee_multiplier") or 1.0)
     base_taker = _kalshi_taker_fee(contracts, p)
     scaled_taker = _kalshi_taker_fee_scaled(contracts, p, mult)
@@ -150,72 +160,72 @@ async def scan_longshot_fade(
     s_raw = series.strip().upper()
     target_series = _SCAN_SERIES if s_raw == "ALL" else [x.strip() for x in s_raw.split(",") if x.strip()]
 
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        async def _scan_ser(ser: str) -> list[dict[str, Any]]:
-            fee_info, r_ev = await asyncio.gather(
-                _get_series_fee_info(client, ser),
-                client.get(
-                    f"{KALSHI_BASE}/events",
-                    params={"series_ticker": ser, "status": "open", "with_nested_markets": "true", "limit": 20},
-                ),
-            )
-            if r_ev.status_code != 200:
-                return []
-            found: list[dict[str, Any]] = []
-            for ev in (r_ev.json() or {}).get("events") or []:
-                for m in (ev.get("markets") or []):
-                    if str(m.get("status") or "").lower() not in ("open", "active"):
-                        continue
-                    vol = float(m.get("volume_fp") or m.get("volume") or 0)
-                    if vol < min_volume:
-                        continue
-                    yb = _to_cents(m.get("yes_bid_dollars") or m.get("yes_bid"))
-                    ya = _to_cents(m.get("yes_ask_dollars") or m.get("yes_ask"))
-                    nb = _to_cents(m.get("no_bid_dollars") or m.get("no_bid"))
-                    na = _to_cents(m.get("no_ask_dollars") or m.get("no_ask"))
-                    if yb is None or ya is None:
-                        continue
-                    sp = round(ya - yb, 1)
-                    if sp > 6.0:
-                        continue
-                    tk = str(m.get("ticker") or "")
-                    lbl = str(m.get("yes_sub_title") or m.get("title") or "")[:60]
+    client = _get_edges_client()
+    async def _scan_ser(ser: str) -> list[dict[str, Any]]:
+        fee_info, r_ev = await asyncio.gather(
+            _get_series_fee_info(client, ser),
+            client.get(
+                f"{KALSHI_BASE}/events",
+                params={"series_ticker": ser, "status": "open", "with_nested_markets": "true", "limit": 20},
+            ),
+        )
+        if r_ev.status_code != 200:
+            return []
+        found: list[dict[str, Any]] = []
+        for ev in (r_ev.json() or {}).get("events") or []:
+            for m in (ev.get("markets") or []):
+                if str(m.get("status") or "").lower() not in ("open", "active"):
+                    continue
+                vol = float(m.get("volume_fp") or m.get("volume") or 0)
+                if vol < min_volume:
+                    continue
+                yb = _to_cents(m.get("yes_bid_dollars") or m.get("yes_bid"))
+                ya = _to_cents(m.get("yes_ask_dollars") or m.get("yes_ask"))
+                nb = _to_cents(m.get("no_bid_dollars") or m.get("no_bid"))
+                na = _to_cents(m.get("no_ask_dollars") or m.get("no_ask"))
+                if yb is None or ya is None:
+                    continue
+                sp = round(ya - yb, 1)
+                if sp > 6.0:
+                    continue
+                tk = str(m.get("ticker") or "")
+                lbl = str(m.get("yes_sub_title") or m.get("title") or "")[:60]
 
-                    # Case A: Fade YES longshot by buying NO at maker bid
-                    if nb is not None and min_fav_cents <= nb <= max_fav_cents:
-                        yield_pct = round(((100.0 - nb) / nb) * 100.0, 2)
-                        found.append({
-                            "series": ser,
-                            "ticker": tk,
-                            "label": lbl,
-                            "play": "FADE_LONGSHOT_BUY_NO",
-                            "maker_entry_cents": nb,
-                            "ask_cents": na,
-                            "spread_cents": sp,
-                            "max_return_on_risk_pct": yield_pct,
-                            "volume": round(vol, 0),
-                            "fee_type": fee_info["fee_type"],
-                            "has_maker_fee": fee_info["has_maker_fee"],
-                        })
-                    # Case B: High-probability YES favorite
-                    elif min_fav_cents <= yb <= max_fav_cents:
-                        yield_pct = round(((100.0 - yb) / yb) * 100.0, 2)
-                        found.append({
-                            "series": ser,
-                            "ticker": tk,
-                            "label": lbl,
-                            "play": "BUY_FAVORITE_YES",
-                            "maker_entry_cents": yb,
-                            "ask_cents": ya,
-                            "spread_cents": sp,
-                            "max_return_on_risk_pct": yield_pct,
-                            "volume": round(vol, 0),
-                            "fee_type": fee_info["fee_type"],
-                            "has_maker_fee": fee_info["has_maker_fee"],
-                        })
-            return found
+                # Case A: Fade YES longshot by buying NO at maker bid
+                if nb is not None and min_fav_cents <= nb <= max_fav_cents:
+                    yield_pct = round(((100.0 - nb) / nb) * 100.0, 2)
+                    found.append({
+                        "series": ser,
+                        "ticker": tk,
+                        "label": lbl,
+                        "play": "FADE_LONGSHOT_BUY_NO",
+                        "maker_entry_cents": nb,
+                        "ask_cents": na,
+                        "spread_cents": sp,
+                        "max_return_on_risk_pct": yield_pct,
+                        "volume": round(vol, 0),
+                        "fee_type": fee_info["fee_type"],
+                        "has_maker_fee": fee_info["has_maker_fee"],
+                    })
+                # Case B: High-probability YES favorite
+                elif min_fav_cents <= yb <= max_fav_cents:
+                    yield_pct = round(((100.0 - yb) / yb) * 100.0, 2)
+                    found.append({
+                        "series": ser,
+                        "ticker": tk,
+                        "label": lbl,
+                        "play": "BUY_FAVORITE_YES",
+                        "maker_entry_cents": yb,
+                        "ask_cents": ya,
+                        "spread_cents": sp,
+                        "max_return_on_risk_pct": yield_pct,
+                        "volume": round(vol, 0),
+                        "fee_type": fee_info["fee_type"],
+                        "has_maker_fee": fee_info["has_maker_fee"],
+                    })
+        return found
 
-        batches = await asyncio.gather(*[_scan_ser(s) for s in target_series])
+    batches = await asyncio.gather(*[_scan_ser(s) for s in target_series])
 
     items: list[dict[str, Any]] = []
     for b in batches:
@@ -247,11 +257,11 @@ async def route_best_venue(
     """Sweep live Kalshi v2 orderbook_fp ladder and compare fee-adjusted fill cost vs Polymarket US."""
     tk = kalshi_ticker.strip().upper()
     ser = tk.split("-", 1)[0]
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=HEADERS) as client:
-        fee_info, r_ob = await asyncio.gather(
-            _get_series_fee_info(client, ser),
-            client.get(f"{KALSHI_BASE}/markets/{tk}/orderbook"),
-        )
+    client = _get_edges_client()
+    fee_info, r_ob = await asyncio.gather(
+        _get_series_fee_info(client, ser),
+        client.get(f"{KALSHI_BASE}/markets/{tk}/orderbook"),
+    )
     if r_ob.status_code != 200:
         return {"ok": False, "error": f"Kalshi orderbook HTTP {r_ob.status_code}", "ticker": tk}
     ob_raw = r_ob.json() or {}
