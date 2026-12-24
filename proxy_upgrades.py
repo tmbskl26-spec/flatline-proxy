@@ -972,7 +972,7 @@ async def scan_arbs(
         )
 
         # 2) Kalshi v2: throttled fetch (Semaphore(2) + 0.18s spacing + 429 retry/backoff)
-        ka_sem = asyncio.Semaphore(2)
+        ka_sem = asyncio.Semaphore(4)
         ka_series_meta = [(cat, st) for cat in target_cats for st in KALSHI_SERIES_BY_CATEGORY[cat]]
 
         async def _fetch_ka_series(st: str) -> Any:
@@ -983,27 +983,8 @@ async def scan_arbs(
                 "limit": limit_per_series,
             }
             url = f"{KALSHI_PROD_READ_BASE}/events"
-            backoffs = (0.6, 1.2)
             async with ka_sem:
-                await asyncio.sleep(0.18)
-                resp = await client.get(url, params=params)
-                # Dynamic Kalshi X-RateLimit-* pacing before risking a 429
-                pace_s = compute_kalshi_rate_limit_sleep(resp.headers)
-                if pace_s > 0:
-                    await asyncio.sleep(pace_s)
-                for delay in backoffs:
-                    if resp.status_code != 429:
-                        break
-                    retry_after = resp.headers.get("Retry-After")
-                    wait_s = delay
-                    if retry_after:
-                        try:
-                            wait_s = max(0.2, min(float(retry_after), 5.0))
-                        except ValueError:
-                            pass
-                    await asyncio.sleep(wait_s)
-                    resp = await client.get(url, params=params)
-                return resp
+                return await _kalshi_get_paced(client, url, params=params, max_retries=2)
 
         all_res = await asyncio.gather(
             pm_ev_task,
@@ -1121,11 +1102,11 @@ async def scan_arbs(
 
             # Query soonest events first (bounded to keep Azure fast & $0-friendly)
             ordered_games = sorted(ka_games.values(), key=lambda g: g["meta"]["date_iso"])[:max_game_searches]
-            pm_sem = asyncio.Semaphore(3)
+            pm_sem = asyncio.Semaphore(6)
 
             async def _pm_search_game(game: dict[str, Any]) -> tuple[dict[str, Any], Any]:
                 async with pm_sem:
-                    await asyncio.sleep(0.08)
+                    await asyncio.sleep(0.02)
                     try:
                         r = await client.get(
                             f"{POLYMARKET_US_BASE}/search",
@@ -2235,7 +2216,7 @@ import random as _random
 
 _KALSHI_GATE_LOCK: Optional[asyncio.Lock] = None
 _KALSHI_NEXT_ALLOWED_MONO: float = 0.0
-_KALSHI_MIN_SPACING_S: float = 0.28
+_KALSHI_MIN_SPACING_S: float = 0.12
 _KALSHI_LAST_GOOD_SERIES: dict[str, Any] = {}  # series_key -> last successful response or (ev_n, mk_n)
 
 
@@ -2379,7 +2360,7 @@ async def get_player_props(
             "timestamp": int(time.time()),
         }
 
-    ka_sem = asyncio.Semaphore(2)
+    ka_sem = asyncio.Semaphore(4)
     errors: dict[str, str] = {}
     props: list[dict[str, Any]] = []
 
@@ -2398,7 +2379,6 @@ async def get_player_props(
                 "limit": 12,
             }
             async with ka_sem:
-                await asyncio.sleep(0.18)
                 try:
                     resp = await _kalshi_get_paced(client, url, params=params, max_retries=2)
                     if resp.status_code == 200:
@@ -2528,7 +2508,7 @@ async def sports_inventory() -> dict[str, Any]:
     pm_events_count = 0
     pm_markets_count = 0
 
-    ka_sem = asyncio.Semaphore(2)
+    ka_sem = asyncio.Semaphore(4)
     client = _get_upgrades_client()
     if True:
         # Fetch all 4 Polymarket US event pages and all Kalshi counts concurrently
