@@ -43,3 +43,51 @@ def passes_mm_screener_gate(
     ):
         return False, f"taker_skew_{yes_taker_pct:.1f}%"
     return True, None
+
+
+def compute_taker_skew_from_trades(trades: list[dict], lookback_sec: int = 300, now_ts: float | None = None) -> dict:
+    """Compute Kalshi Pro-style 5m rolling taker volume & YES taker % from a trade stream."""
+    import time
+    now = float(now_ts if now_ts is not None else time.time())
+    cutoff = now - float(lookback_sec)
+
+    yes_vol = 0.0
+    no_vol = 0.0
+    notional_usd = 0.0
+
+    for t in trades:
+        ts = t.get("ts") or t.get("created_ts")
+        if ts is not None and float(ts) < cutoff:
+            continue
+        raw_sz = t.get("count_fp") if t.get("count_fp") is not None else t.get("count", 0.0)
+        try:
+            sz = float(raw_sz or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if sz <= 0.0:
+            continue
+
+        px_dollars = t.get("yes_price_dollars")
+        if px_dollars is None and t.get("yes_price") is not None:
+            px_dollars = float(t["yes_price"]) / 100.0
+        px = float(px_dollars) if px_dollars is not None else 0.5
+        notional_usd += sz * px
+
+        side = str(t.get("taker_side", "")).lower()
+        if side == "yes":
+            yes_vol += sz
+        elif side == "no":
+            no_vol += sz
+
+    total = yes_vol + no_vol
+    yes_taker_pct = round((yes_vol / total) * 100.0, 1) if total > 0.0 else None
+    return {
+        "taker_5m_contracts": round(total, 2),
+        "taker_5m_usd": round(notional_usd, 2),
+        "yes_taker_pct": yes_taker_pct,
+    }
+
+
+def subcent_spread_cents(yes_bid_dollars: float, yes_ask_dollars: float) -> float:
+    """Preserve Kalshi Pro sub-cent tick precision (e.g., 0.1c spreads on KXBTC15M)."""
+    return round(max(0.0, float(yes_ask_dollars) - float(yes_bid_dollars)) * 100.0, 2)

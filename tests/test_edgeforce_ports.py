@@ -210,7 +210,7 @@ class TestAutoQuoteFallbackAndVersion(unittest.TestCase):
         self.assertEqual(res["safe_candidates_found"], 0)
         self.assertEqual(res["quoted_count"], 2)
         self.assertEqual(res["quoted"][0]["ticker"], "KXNHLGAME-TEST1")
-        self.assertEqual(ops_v9_0.FLATLINE_VERSION, "v9.33")
+        self.assertEqual(ops_v9_0.FLATLINE_VERSION, "v9.34")
 
 
 if __name__ == "__main__":
