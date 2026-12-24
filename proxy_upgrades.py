@@ -2216,7 +2216,7 @@ import random as _random
 
 _KALSHI_GATE_LOCK: Optional[asyncio.Lock] = None
 _KALSHI_NEXT_ALLOWED_MONO: float = 0.0
-_KALSHI_MIN_SPACING_S: float = 0.12
+_KALSHI_MIN_SPACING_S: float = 0.25
 _KALSHI_LAST_GOOD_SERIES: dict[str, Any] = {}  # series_key -> last successful response or (ev_n, mk_n)
 _KALSHI_429_COUNT: int = 0
 _KALSHI_PACE_SLEEP_MS: float = 0.0
@@ -2503,7 +2503,7 @@ async def _refresh_sports_inventory() -> dict[str, Any]:
     pm_events_count = 0
     pm_markets_count = 0
 
-    ka_sem = asyncio.Semaphore(4)
+    ka_sem = asyncio.Semaphore(2)
     client = _get_upgrades_client()
     pm_pages_ms = 0.0
     kalshi_series_ms = 0.0
