@@ -2069,31 +2069,39 @@ async def _fetch_sharpapi_odds(sport: Optional[str] = None, limit: int = 25) -> 
         return hit
 
     params: dict[str, Any] = {"limit": limit}
-    if sport and sport.strip():
-        params["sport"] = sport.strip().lower()
+    sport_norm = sport.strip().lower() if sport and sport.strip() else ""
+    if sport_norm:
+        params["sport"] = sport_norm
 
     req_headers = {**HEADERS, "X-API-Key": api_key}
+    sport_fallback_unfiltered = False
     try:
         client = _get_upgrades_client()
-        if True:
-            resp = await client.get(f"{SHARP_API_BASE}/odds", params=params, headers=req_headers)
+        resp = await client.get(f"{SHARP_API_BASE}/odds", params=params, headers=req_headers)
+        if resp.status_code == 400 and sport_norm:
+            # SharpAPI free-tier /odds rejects some sport= query values with HTTP 400; retry unfiltered once.
+            resp = await client.get(f"{SHARP_API_BASE}/odds", params={"limit": limit}, headers=req_headers)
+            sport_fallback_unfiltered = True
         if resp.status_code == 429:
             return {"ok": False, "configured": True, "odds": [], "note": "SharpAPI rate limit (429); fallback active."}
         if resp.status_code >= 400:
             return {"ok": False, "configured": True, "odds": [], "note": f"SharpAPI returned HTTP {resp.status_code}; fallback active."}
         raw = resp.json()
         odds_list = raw.get("data") or raw.get("odds") or (raw if isinstance(raw, list) else [])
-        result = {
+        result: dict[str, Any] = {
             "ok": True,
             "configured": True,
             "cached": False,
             "cache_age_seconds": 0.0,
             "ttl_seconds": int(_SHARP_CACHE_TTL_SECONDS),
-            "sport": sport or "all",
+            "sport": sport_norm or "all",
+            "sport_fallback_unfiltered": sport_fallback_unfiltered,
             "count": len(odds_list),
             "odds": odds_list[:limit],
             "timestamp": int(time.time()),
         }
+        if sport_fallback_unfiltered:
+            result["note"] = f"SharpAPI rejected sport='{sport_norm}' with HTTP 400; returned unfiltered odds."
         _SHARP_CACHE[cache_key] = (time.monotonic(), result)
         return result
     except Exception:

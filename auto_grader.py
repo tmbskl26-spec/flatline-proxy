@@ -54,7 +54,7 @@ TARGET_TABS = (
 SPORTS = ("nba", "nfl", "cbb", "cfb", "nhl", "soccer")
 INJURY_SPORTS = ("nba", "nfl", "nhl")
 POLYMARKET_US_HOST = "gateway.polymarket.us"
-USER_AGENT = "FlatLine-AutoGrader/5.0 (paper-mode; GitHub-Actions)"
+USER_AGENT = "FlatLine-AutoGrader/6.1 (paper-mode; GitHub-Actions)"
 
 OPEN_STATUSES = {"open", "pending", "live", "ungraded", "active", ""}
 PARLAY_PATTERN = re.compile(
@@ -336,6 +336,7 @@ def poll_proxy(base_url: str) -> dict[str, Any]:
         "base_url": base,
         "polled_at": utc_now_iso(),
         "health": None,
+        "ops_status": None,
         "crypto_spot": None,
         "espn": {},
         "injuries": {},
@@ -356,6 +357,11 @@ def poll_proxy(base_url: str) -> dict[str, Any]:
         results["health"] = {"status": st, "data": data, "error": err}
         if err or st != 200:
             results["errors"].append(f"/health status={st} err={err}")
+
+        st, data, err = fetch_json(client, "GET", f"{base}/ops/status", retries=2)
+        results["ops_status"] = {"status": st, "data": data, "error": err}
+        if err or st != 200:
+            results["errors"].append(f"/ops/status status={st} err={err}")
 
         st, data, err = fetch_json(client, "GET", f"{base}/crypto/spot")
         results["crypto_spot"] = {"status": st, "data": data, "error": err}
@@ -387,7 +393,7 @@ def poll_proxy(base_url: str) -> dict[str, Any]:
         if err or st != 200:
             results["errors"].append(f"/arbs status={st} err={err}")
 
-        # Optional /edge/fairvalue check (gracefully skipped if ODDS_API_KEY not configured)
+        # Optional /edge/fairvalue check (gracefully skipped when no sharp quotes returned)
         st, data, err = fetch_json(
             client,
             "POST",
@@ -395,13 +401,22 @@ def poll_proxy(base_url: str) -> dict[str, Any]:
             json_body={"odds_api_sport": "basketball_nba", "method": "power"},
             retries=0,
         )
-        results["edge_fairvalue"] = {"status": st, "data": data, "error": err}
+        fv_note = (
+            "ok"
+            if st == 200
+            else (
+                "skipped_no_sharp_quotes"
+                if st == 400 and isinstance(data, dict) and "No sharp quotes" in str(data.get("detail") or "")
+                else f"http_{st}"
+            )
+        )
+        results["edge_fairvalue"] = {"status": st, "data": data, "error": err, "note": fv_note}
 
         st, data, err = fetch_json(
             client,
             "POST",
             f"{base}/alerts/check",
-            json_body={"source": "github_actions_hourly_v5", "execution_mode": "paper"},
+            json_body={"source": "github_actions_hourly_v6_1", "execution_mode": "paper"},
             retries=1,
         )
         results["alerts_check"] = {"status": st, "data": data, "error": err}
@@ -1440,7 +1455,7 @@ PM_US_REBATE_EXPIRES_UTC = datetime(2027, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
 PM_US_REBATE_FRACTION = 0.70
 
 
-def pm_us_rebate_multiplier(now_utc: Optional[datetime] = None) -> tuple[float, bool]:
+def pm_us_rebate_multiplier(now_utc: datetime | None = None) -> tuple[float, bool]:
     """Return (fee_multiplier, rebate_active). Flips automatically to 1.00 on 2027-01-01T00:00:00Z."""
     env_override = os.getenv("PM_US_REBATE_ACTIVE", "").strip().lower()
     if env_override in ("true", "1", "yes"):
@@ -1525,7 +1540,7 @@ def calc_venue_fee_usd(venue: str, contracts: float, price: float) -> float:
         return math.ceil(0.07 * c * p * (1.0 - p) * 100.0) / 100.0
     if "poly" in v:
         mult, _ = pm_us_rebate_multiplier()
-    return round(0.0695 * c * p * (1.0 - p) * mult, 4)
+        return round(0.0695 * c * p * (1.0 - p) * mult, 4)
     return 0.0
 
 
@@ -1795,10 +1810,13 @@ def main() -> int:
         daily_paper_pnl_usd=daily_paper_pnl,
     )
 
-    edge_fv_status = (snapshot.get("edge_fairvalue") or {}).get("status")
+    edge_fv_info = snapshot.get("edge_fairvalue") or {}
+    edge_fv_status = edge_fv_info.get("status")
+    ops_info = snapshot.get("ops_status") or {}
+    ops_data = ops_info.get("data") if isinstance(ops_info.get("data"), dict) else {}
 
     summary: dict[str, Any] = {
-        "version": "v6",
+        "version": "v6.1",
         "run_at": run_at,
         "guardrails": guardrails,
         "discovery_config": {
@@ -1812,6 +1830,14 @@ def main() -> int:
         },
         "proxy_summary": {
             "health_status": (snapshot.get("health") or {}).get("status"),
+            "ops_status_http": ops_info.get("status"),
+            "proxy_version": ops_data.get("version"),
+            "pm_us_rebate_active": ops_data.get("pm_us_rebate_active"),
+            "pm_us_rebate_days_left": ops_data.get("pm_us_rebate_days_left"),
+            "mm_state_backend": ops_data.get("mm_state_backend"),
+            "sharp_api_configured": ops_data.get("sharp_api_configured"),
+            "odds_api_configured": ops_data.get("odds_api_configured"),
+            "cors_restricted": ops_data.get("cors_restricted"),
             "crypto_symbols_live": sorted(extract_crypto_prices(snapshot).keys()),
             "espn_games_seen": len(extract_espn_games(snapshot.get("espn") or {})),
             "injury_kill_switch_teams_count": len(extract_kill_switch_teams(snapshot.get("injuries") or {})),
@@ -1819,6 +1845,7 @@ def main() -> int:
             "polymarket_markets_seen": len(extract_market_lookup((snapshot.get("polymarket_markets") or {}).get("data"))),
             "arbs_seen": raw_arbs_cnt,
             "edge_fairvalue_status": edge_fv_status,
+            "edge_fairvalue_note": edge_fv_info.get("note"),
             "alerts_check_status": (snapshot.get("alerts_check") or {}).get("status"),
             "endpoint_errors": snapshot.get("errors", []),
         },
