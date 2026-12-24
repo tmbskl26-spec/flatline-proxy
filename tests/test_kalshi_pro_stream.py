@@ -76,3 +76,53 @@ class TestKalshiProStream(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestKalshiProRouter(unittest.TestCase):
+    def test_ingest_and_screener_roundtrip(self):
+        import asyncio
+        import kalshi_pro_router as kpr
+
+        kpr._STREAM_STATE = kpr.KalshiProStreamState(lookback_sec=300)
+        kpr._STREAM_META["messages_ingested"] = 0
+        kpr._STREAM_META["last_ingest_ts"] = None
+
+        res = asyncio.run(
+            kpr.mm_pro_ingest({
+                "messages": [
+                    {
+                        "type": "ticker",
+                        "msg": {
+                            "market_ticker": "KXBTC15M-26DEC241915-15",
+                            "yes_bid_dollars": 0.511,
+                            "yes_ask_dollars": 0.512,
+                            "minutes_to_expiry": 12.0,
+                        },
+                    },
+                    {
+                        "type": "trade",
+                        "msg": {
+                            "market_ticker": "KXBTC15M-26DEC241915-15",
+                            "count_fp": 50.0,
+                            "yes_price_dollars": 0.512,
+                            "taker_side": "yes",
+                        },
+                    },
+                    {
+                        "type": "trade",
+                        "msg": {
+                            "market_ticker": "KXBTC15M-26DEC241915-15",
+                            "count_fp": 40.0,
+                            "yes_price_dollars": 0.511,
+                            "taker_side": "no",
+                        },
+                    },
+                ]
+            })
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["ingested"], 3)
+
+        scr = asyncio.run(kpr.mm_pro_screener(only_allowed=True, limit=10))
+        self.assertEqual(scr["returned"], 1)
+        self.assertEqual(scr["rows"][0]["spread_cents"], 0.1)

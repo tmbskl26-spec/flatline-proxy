@@ -58,6 +58,8 @@ app = FastAPI(title="FlatLine Proxy", lifespan=_lifespan)
 _env_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(CORSMiddleware, allow_origins=_env_origins or ["*"], allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["*"])
+from kalshi_pro_router import router as kalshi_pro_router
+app.include_router(kalshi_pro_router)
 _cache = {}
 ESPN = {
     "nba": "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",

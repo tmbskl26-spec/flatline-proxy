@@ -21,6 +21,7 @@ COPY v9_9_edges.py .
 COPY v9_15_research.py .
 COPY mm_guards.py .
 COPY kalshi_pro_stream.py .
+COPY kalshi_pro_router.py .
 COPY v9_16_mm_desk.py .
 COPY edgeforce_ports.py .
 COPY index.html .
