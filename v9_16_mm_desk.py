@@ -74,7 +74,7 @@ _MM_STATE_META: dict[str, Any] = {
 }
 
 
-from mm_guards import clamp_fill_qty, passes_mm_screener_gate
+from mm_guards import clamp_fill_qty, compute_taker_skew_from_trades, passes_mm_screener_gate
 from fee_engine import get_pm_us_maker_fee_mult
 
 def _pm_us_maker_fee_mult() -> float:
@@ -756,6 +756,10 @@ async def mm_select_candidates(
                 cand["microprice_cents"] = res["microprice_cents"]
                 cand["ats_ratio"] = res["ats"]["ats_ratio"]
                 cand["mechanical_flow_flag"] = res["ats"]["mechanical_flow_flag"]
+                skew = compute_taker_skew_from_trades(res.get("trades", []), lookback_sec=300, now_ts=now_ts)
+                cand["yes_taker_pct"] = skew.get("yes_taker_pct")
+                cand["taker_5m_contracts"] = skew.get("taker_5m_contracts")
+                cand["taker_5m_usd"] = skew.get("taker_5m_usd")
                 half_sp = max(2.0, min(6.0, round(cand["spread_cents"] * 0.4, 1)))
                 anchor = res["microprice_cents"] if res["microprice_cents"] is not None else cand["mid_cents"]
                 cand["suggested_quote"] = _compute_mm_quotes(

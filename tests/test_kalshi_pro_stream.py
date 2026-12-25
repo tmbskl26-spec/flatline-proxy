@@ -126,3 +126,13 @@ class TestKalshiProRouter(unittest.TestCase):
         scr = asyncio.run(kpr.mm_pro_screener(only_allowed=True, limit=10))
         self.assertEqual(scr["returned"], 1)
         self.assertEqual(scr["rows"][0]["spread_cents"], 0.1)
+
+
+class TestKalshiProRelay(unittest.TestCase):
+    def test_subscribe_payload(self):
+        from kalshi_pro_relay import build_subscribe_payload
+
+        p = build_subscribe_payload(["kxbtc15m-26dec241930-30", " "], channels=["ticker", "trade"])
+        self.assertEqual(p["cmd"], "subscribe")
+        self.assertEqual(p["params"]["market_tickers"], ["KXBTC15M-26DEC241930-30"])
+        self.assertEqual(p["params"]["channels"], ["ticker", "trade"])
