@@ -117,15 +117,6 @@ class TestKalshiProRouter(unittest.TestCase):
                             "taker_side": "no",
                         },
                     },
-                    {
-                        "type": "trade",
-                        "msg": {
-                            "market_ticker": "KXBTC15M-26DEC241915-15",
-                            "count_fp": 40.0,
-                            "yes_price_dollars": 0.511,
-                            "taker_side": "no",
-                        },
-                    },
                 ]
             })
         )
