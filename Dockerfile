@@ -27,5 +27,7 @@ COPY kalshi_pro_router.py .
 COPY v9_16_mm_desk.py .
 COPY edgeforce_ports.py .
 COPY index.html .
+COPY kalshi_pro_relay.py .
+COPY relay_runner.py .
 EXPOSE 8000
 CMD ["uvicorn", "proxy_server:app", "--host", "0.0.0.0", "--port", "8000"]
