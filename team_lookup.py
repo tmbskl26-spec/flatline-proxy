@@ -1,4 +1,4 @@
-"""Kalshi ticker team-code lookup for US major pro sports + NFL stadium weather coords."""
+"""Kalshi ticker team-code lookup for US pro, college (NCAAB/NCAAF), soccer, and NFL stadium weather coords."""
 from __future__ import annotations
 
 from typing import Optional, Tuple
@@ -46,7 +46,120 @@ NHL_TEAMS = {
     "VGK": "Vegas Golden Knights", "WSH": "Washington Capitals", "WPG": "Winnipeg Jets",
 }
 
-# NFL stadium coordinates: code -> (lat, lon, is_dome)
+EPL_TEAMS = {
+    "ARS": "Arsenal", "AVL": "Aston Villa", "BOU": "Bournemouth", "BRE": "Brentford",
+    "BRI": "Brighton", "BHA": "Brighton", "BUR": "Burnley", "CHE": "Chelsea",
+    "CRY": "Crystal Palace", "EVE": "Everton", "FUL": "Fulham", "IPS": "Ipswich Town",
+    "LEE": "Leeds United", "LEI": "Leicester City", "LIV": "Liverpool", "LUT": "Luton Town",
+    "MCI": "Manchester City", "MUN": "Manchester United", "NEW": "Newcastle United",
+    "NFO": "Nottingham Forest", "NOT": "Nottingham Forest", "SHU": "Sheffield United",
+    "SOU": "Southampton", "SUN": "Sunderland", "TOT": "Tottenham Hotspur",
+    "WHU": "West Ham United", "WOL": "Wolverhampton Wanderers",
+}
+
+LALIGA_TEAMS = {
+    "ALA": "Alaves", "ATH": "Athletic Club", "ATM": "Atletico Madrid", "BAR": "Barcelona",
+    "BET": "Real Betis", "CEL": "Celta Vigo", "RCC": "Celta Vigo", "DEP": "Deportivo",
+    "ESP": "Espanyol", "GET": "Getafe", "GIR": "Girona", "LPA": "Las Palmas",
+    "LEG": "Leganes", "MLL": "Mallorca", "OSA": "Osasuna", "RAY": "Rayo Vallecano",
+    "RMA": "Real Madrid", "RSO": "Real Sociedad", "SAN": "Racing Santander",
+    "SEV": "Sevilla", "VAL": "Valencia", "VLL": "Real Valladolid", "VIL": "Villarreal",
+}
+
+SERIEA_TEAMS = {
+    "ATA": "Atalanta", "BOL": "Bologna", "CAG": "Cagliari", "COM": "Como",
+    "EMP": "Empoli", "FIO": "Fiorentina", "GEN": "Genoa", "INT": "Inter Milan",
+    "JUV": "Juventus", "LAZ": "Lazio", "LEC": "Lecce", "MIL": "AC Milan",
+    "MON": "Monza", "NAP": "Napoli", "PAR": "Parma", "ROM": "Roma",
+    "SAS": "Sassuolo", "TOR": "Torino", "UDI": "Udinese", "VEN": "Venezia",
+    "VER": "Hellas Verona",
+}
+
+BUNDESLIGA_TEAMS = {
+    "AUG": "Augsburg", "BMG": "Borussia Monchengladbach", "BOC": "Bochum",
+    "BVB": "Borussia Dortmund", "EIN": "Eintracht Frankfurt", "SGE": "Eintracht Frankfurt",
+    "FCB": "Bayern Munich", "FCK": "Cologne", "KOE": "Cologne", "FRE": "Freiburg",
+    "HDH": "Heidenheim", "HEI": "Heidenheim", "HOF": "Hoffenheim", "KSV": "Holstein Kiel",
+    "LEV": "Bayer Leverkusen", "B04": "Bayer Leverkusen", "M05": "Mainz 05",
+    "RBL": "RB Leipzig", "STP": "St. Pauli", "STU": "VfB Stuttgart",
+    "UNI": "Union Berlin", "FCU": "Union Berlin", "WOB": "Wolfsburg", "SVW": "Werder Bremen",
+}
+
+LIGUE1_TEAMS = {
+    "ANG": "Angers", "AUX": "Auxerre", "BRE": "Brest", "FCL": "Lorient",
+    "HAC": "Le Havre", "LIL": "Lille", "LOS": "Lille", "LYO": "Lyon", "OL": "Lyon",
+    "MAN": "Le Mans", "MON": "Monaco", "ASM": "Monaco", "MPL": "Montpellier",
+    "NAN": "Nantes", "NIC": "Nice", "OGC": "Nice", "OM": "Marseille", "MAR": "Marseille",
+    "PSG": "Paris Saint-Germain", "RCS": "Strasbourg", "STR": "Strasbourg",
+    "REI": "Reims", "REN": "Rennes", "SRFC": "Rennes", "RCL": "Lens", "LEN": "Lens",
+    "STE": "Saint-Etienne", "TFC": "Toulouse", "TOU": "Toulouse",
+}
+
+MLS_TEAMS = {
+    "ATL": "Atlanta United", "ATX": "Austin FC", "CHI": "Chicago Fire",
+    "CIN": "FC Cincinnati", "CLB": "Columbus Crew", "CLT": "Charlotte FC",
+    "COL": "Colorado Rapids", "DAL": "FC Dallas", "DC": "D.C. United",
+    "HOU": "Houston Dynamo", "LAFC": "LAFC", "LAG": "LA Galaxy", "MIA": "Inter Miami",
+    "MIN": "Minnesota United", "MTL": "CF Montreal", "NE": "New England Revolution",
+    "NSH": "Nashville SC", "NYC": "New York City FC", "NYR": "New York Red Bulls",
+    "ORL": "Orlando City", "PHI": "Philadelphia Union", "POR": "Portland Timbers",
+    "RSL": "Real Salt Lake", "SD": "San Diego FC", "SEA": "Seattle Sounders",
+    "SJ": "San Jose Earthquakes", "SKC": "Sporting Kansas City", "STL": "St. Louis City",
+    "TOR": "Toronto FC", "VAN": "Vancouver Whitecaps",
+}
+
+SOCCER_TEAMS: dict[str, str] = {}
+for _lm in (EPL_TEAMS, LALIGA_TEAMS, SERIEA_TEAMS, BUNDESLIGA_TEAMS, LIGUE1_TEAMS, MLS_TEAMS):
+    for _k, _v in _lm.items():
+        SOCCER_TEAMS.setdefault(_k, _v)
+
+NCAAB_TEAMS = {
+    "ALA": "Alabama", "ARIZ": "Arizona", "ARK": "Arkansas", "ASU": "Arizona State",
+    "AUB": "Auburn", "BAY": "Baylor", "BYU": "BYU", "CIN": "Cincinnati",
+    "CLEM": "Clemson", "COLO": "Colorado", "CONN": "UConn", "UCONN": "UConn",
+    "CREI": "Creighton", "DAY": "Dayton", "DUKE": "Duke", "FLA": "Florida",
+    "FSU": "Florida State", "GONZ": "Gonzaga", "ZAGA": "Gonzaga", "GT": "Georgia Tech",
+    "HOU": "Houston", "ILL": "Illinois", "IND": "Indiana", "IU": "Indiana",
+    "IOWA": "Iowa", "ISU": "Iowa State", "KU": "Kansas", "KSU": "Kansas State",
+    "UK": "Kentucky", "LOU": "Louisville", "LSU": "LSU", "MARQ": "Marquette",
+    "MD": "Maryland", "MEM": "Memphis", "MIA": "Miami FL", "MICH": "Michigan",
+    "MSU": "Michigan State", "MIZZ": "Missouri", "NCST": "NC State", "NEB": "Nebraska",
+    "NM": "New Mexico", "NU": "Northwestern", "NW": "Northwestern", "OSU": "Ohio State",
+    "OKLA": "Oklahoma", "OU": "Oklahoma", "MISS": "Ole Miss", "OM": "Ole Miss",
+    "ORE": "Oregon", "PSU": "Penn State", "PITT": "Pittsburgh", "PROV": "Providence",
+    "PUR": "Purdue", "RUTG": "Rutgers", "SC": "South Carolina", "SDST": "San Diego State",
+    "SJU": "St. John's", "SMU": "SMU", "STAN": "Stanford", "SYR": "Syracuse",
+    "TAMU": "Texas A&M", "TARL": "Tarleton State", "TCU": "TCU", "TENN": "Tennessee",
+    "TEX": "Texas", "TTU": "Texas Tech", "UCLA": "UCLA", "UNC": "North Carolina",
+    "USC": "USC", "UTA": "Utah", "UTAH": "Utah", "UVA": "Virginia",
+    "UW": "Washington", "UWFL": "West Florida", "WFLA": "West Florida", "VAN": "Vanderbilt",
+    "VAND": "Vanderbilt", "VILL": "Villanova", "VT": "Virginia Tech", "WAKE": "Wake Forest",
+    "WISC": "Wisconsin", "WVU": "West Virginia", "XAV": "Xavier",
+}
+
+NCAAF_TEAMS = {
+    "ALA": "Alabama", "ARIZ": "Arizona", "ARK": "Arkansas", "ARMY": "Army",
+    "ASU": "Arizona State", "AUB": "Auburn", "BAY": "Baylor", "BOIS": "Boise State",
+    "BSU": "Boise State", "BYU": "BYU", "CAL": "California", "CIN": "Cincinnati",
+    "CLEM": "Clemson", "COLO": "Colorado", "DUKE": "Duke", "FLA": "Florida",
+    "FSU": "Florida State", "UGA": "Georgia", "GT": "Georgia Tech", "HOU": "Houston",
+    "ILL": "Illinois", "IND": "Indiana", "IU": "Indiana", "IOWA": "Iowa",
+    "ISU": "Iowa State", "KU": "Kansas", "KSU": "Kansas State", "UK": "Kentucky",
+    "LOU": "Louisville", "LSU": "LSU", "MD": "Maryland", "MEM": "Memphis",
+    "MIA": "Miami", "MICH": "Michigan", "MINN": "Minnesota", "MISS": "Ole Miss",
+    "MIZZ": "Missouri", "MSU": "Michigan State", "MTST": "Montana State", "NAVY": "Navy",
+    "NCST": "NC State", "ND": "Notre Dame", "NEB": "Nebraska", "NU": "Northwestern",
+    "NW": "Northwestern", "OKLA": "Oklahoma", "OKST": "Oklahoma State", "OM": "Ole Miss",
+    "ORE": "Oregon", "OSU": "Ohio State", "PITT": "Pittsburgh", "PSU": "Penn State",
+    "PUR": "Purdue", "RUTG": "Rutgers", "SC": "South Carolina", "SCAR": "South Carolina",
+    "SDST": "South Dakota State", "SDSU": "San Diego State", "SMU": "SMU",
+    "STAN": "Stanford", "SYR": "Syracuse", "TAMU": "Texas A&M", "TCU": "TCU",
+    "TENN": "Tennessee", "TEX": "Texas", "TTU": "Texas Tech", "TULN": "Tulane",
+    "UCLA": "UCLA", "UNC": "North Carolina", "UNLV": "UNLV", "USC": "USC",
+    "UTAH": "Utah", "UVA": "Virginia", "UW": "Washington", "VAN": "Vanderbilt",
+    "VT": "Virginia Tech", "WAKE": "Wake Forest", "WISC": "Wisconsin", "WVU": "West Virginia",
+}
+
 NFL_STADIUMS: dict[str, Tuple[float, float, bool]] = {
     "ARI": (33.5276, -112.2626, True), "ATL": (33.7554, -84.4010, True),
     "BAL": (39.2780, -76.6227, False), "BUF": (42.7738, -78.7870, False),
@@ -67,10 +180,28 @@ NFL_STADIUMS: dict[str, Tuple[float, float, bool]] = {
 }
 
 _LEAGUE_MAPS = {
-    "nba": NBA_TEAMS,
-    "nfl": NFL_TEAMS,
-    "nhl": NHL_TEAMS,
+    "nba": NBA_TEAMS, "nfl": NFL_TEAMS, "nhl": NHL_TEAMS,
+    "ncaab": NCAAB_TEAMS, "cbb": NCAAB_TEAMS,
+    "ncaaf": NCAAF_TEAMS, "cfb": NCAAF_TEAMS,
+    "epl": EPL_TEAMS, "laliga": LALIGA_TEAMS, "seriea": SERIEA_TEAMS,
+    "bundesliga": BUNDESLIGA_TEAMS, "ligue1": LIGUE1_TEAMS, "mls": MLS_TEAMS,
+    "soccer": SOCCER_TEAMS,
 }
+
+_SOCCER_PREFIX_TO_LEAGUE = (
+    ("KXEPLGAME", "epl"), ("KXLALIGAGAME", "laliga"), ("KXSERIEAGAME", "seriea"),
+    ("KXBUNDESLIGAGAME", "bundesliga"), ("KXLIGUE1GAME", "ligue1"), ("KXMLSGAME", "mls"),
+)
+
+
+def _league_key_for_ticker(ticker: str, sport: str) -> str:
+    s = sport.lower()
+    if s == "soccer":
+        t = ticker.upper()
+        for prefix, league in _SOCCER_PREFIX_TO_LEAGUE:
+            if t.startswith(prefix):
+                return league
+    return s
 
 
 def resolve_team_name(sport: str, code: str) -> Optional[str]:
@@ -78,15 +209,19 @@ def resolve_team_name(sport: str, code: str) -> Optional[str]:
 
 
 def parse_kalshi_game_ticker(ticker: str, sport: str) -> dict[str, Optional[str]]:
-    """Parse away/home/target team names from e.g. KXNFLGAME-27JAN03DENNE-DEN."""
+    """Parse away/home/target team names from e.g. KXNFLGAME-27JAN03DENNE-DEN or KXBUNDESLIGAGAME-27JAN08BVBM05-TIE."""
     parts = ticker.upper().split("-")
     if len(parts) < 3:
-        return {"target_code": None, "target_name": None, "away_code": None, "home_code": None, "away_name": None, "home_name": None}
+        return {
+            "target_code": None, "target_name": None,
+            "away_code": None, "home_code": None,
+            "away_name": None, "home_name": None,
+        }
     target_code = parts[-1]
     mid = parts[1]
-    # Strip 7-char date prefix like 27JAN03 or 26DEC29
     matchup = mid[7:] if len(mid) > 7 and mid[:2].isdigit() else mid
-    lmap = _LEAGUE_MAPS.get(sport.lower(), {})
+    league_key = _league_key_for_ticker(ticker, sport)
+    lmap = _LEAGUE_MAPS.get(league_key, {})
     away_code = home_code = None
     for ac in sorted(lmap.keys(), key=len, reverse=True):
         if matchup.startswith(ac):
@@ -94,18 +229,18 @@ def parse_kalshi_game_ticker(ticker: str, sport: str) -> dict[str, Optional[str]
             if rem in lmap:
                 away_code, home_code = ac, rem
                 break
+    is_soccer = league_key in ("epl", "laliga", "seriea", "bundesliga", "ligue1", "mls", "soccer")
+    target_name = "Draw" if (is_soccer and target_code == "TIE") else lmap.get(target_code)
     return {
-        "target_code": target_code,
-        "target_name": lmap.get(target_code),
-        "away_code": away_code,
-        "home_code": home_code,
+        "target_code": target_code, "target_name": target_name,
+        "away_code": away_code, "home_code": home_code,
         "away_name": lmap.get(away_code) if away_code else None,
         "home_name": lmap.get(home_code) if home_code else None,
     }
 
 
 def count_team_kill_switches(kill_switches: list[dict], team_name: Optional[str]) -> int:
-    if not team_name:
+    if not team_name or team_name == "Draw":
         return 0
     t_low = team_name.lower()
     t_last = t_low.split()[-1]

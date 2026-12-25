@@ -155,6 +155,18 @@ def _series_to_sport(ticker: str) -> str | None:
     return None
 
 
+def _sharp_sport_for_ticker(ticker: str, sport: str) -> str:
+    """Map ticker/sport to a verified /sharp/odds sport slug."""
+    t = ticker.upper()
+    if t.startswith("KXEPLGAME"):
+        return "epl"
+    if sport == "ncaab":
+        return "cbb"
+    if sport == "ncaaf":
+        return "cfb"
+    return sport
+
+
 @router.get("/mm/pro/research-preview")
 async def mm_pro_research_preview(
     sharp_weight: float = Query(0.70, ge=0.0, le=1.0, description="Blend weight on devigged sharp consensus"),
@@ -198,6 +210,7 @@ async def mm_pro_research_preview(
 
             sport = _series_to_sport(tk) or "nba"
             espn_sport = "cbb" if sport == "ncaab" else ("cfb" if sport == "ncaaf" else sport)
+            sharp_sport = _sharp_sport_for_ticker(tk, sport)
             parsed = parse_kalshi_game_ticker(tk, sport)
 
             if espn_sport not in injury_cache:
@@ -207,18 +220,18 @@ async def mm_pro_research_preview(
                 except Exception:
                     injury_cache[espn_sport] = []
 
-            if sport not in sharp_cache:
+            if sharp_sport not in sharp_cache:
                 try:
-                    sr = await client.get(f"{local_base}/sharp/odds", params={"sport": espn_sport})
-                    sharp_cache[sport] = sr.json().get("odds", []) if sr.status_code == 200 else []
+                    sr = await client.get(f"{local_base}/sharp/odds", params={"sport": sharp_sport})
+                    sharp_cache[sharp_sport] = sr.json().get("odds", []) if sr.status_code == 200 else []
                 except Exception:
-                    sharp_cache[sport] = []
+                    sharp_cache[sharp_sport] = []
 
             # Exact devigged sharp consensus when matchup resolves
             matched_sharp = None
-            if parsed["home_name"] and parsed["away_name"] and parsed["target_name"]:
+            if parsed["home_name"] and parsed["away_name"] and parsed["target_name"] and parsed["target_name"] != "Draw":
                 matched_sharp = sharp_consensus_from_odds(
-                    sharp_cache[sport],
+                    sharp_cache[sharp_sport],
                     home_team=parsed["home_name"],
                     away_team=parsed["away_name"],
                     target_team=parsed["target_name"],
