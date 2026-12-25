@@ -58,5 +58,12 @@ class TestFairValueResearch(unittest.TestCase):
         self.assertIn("starter_out_unpriced_kill_switch", impacted["block_reasons"])
 
 
+    def test_series_to_sport_mapping(self):
+        from kalshi_pro_router import _series_to_sport
+        self.assertEqual(_series_to_sport("KXNFLGAME-27JAN03DENNE-DEN"), "nfl")
+        self.assertEqual(_series_to_sport("KXNCAAMBGAME-26DEC28UWFLTARL-TARL"), "ncaab")
+        self.assertEqual(_series_to_sport("KXEPLGAME-27JAN06LEEMCI-MCI"), "soccer")
+
+
 if __name__ == "__main__":
     unittest.main()
