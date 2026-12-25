@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 from datetime import datetime, timezone
 import json
 import os
 import ssl
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 import websockets
@@ -18,8 +20,11 @@ try:
 except ImportError:
     _SSL_CTX = ssl.create_default_context()
 
-DEFAULT_WS_URL = "wss://api.elections.kalshi.com/trade-api/ws/v2"
+DEFAULT_WS_URL = "wss://external-api-ws.kalshi.com/trade-api/ws/v2"
+DEMO_WS_URL = "wss://external-api-ws.demo.kalshi.co/trade-api/ws/v2"
 DEFAULT_REST_BASE = "https://api.elections.kalshi.com/trade-api/v2"
+DEMO_REST_BASE = "https://external-api.demo.kalshi.co/trade-api/v2"
+ALLOWED_READ_ONLY_CHANNELS = frozenset({"ticker", "trade", "orderbook_delta"})
 DEFAULT_INGEST_URL = (
     "https://flatline-proxy.calmstone-6d76d6b8.westus2.azurecontainerapps.io/mm/pro/ingest"
 )
@@ -30,14 +35,64 @@ def build_subscribe_payload(
     channels: list[str] | None = None,
     cmd_id: int = 1,
 ) -> dict[str, Any]:
+    ch_list = [c.strip() for c in (channels or ["ticker", "trade"]) if c.strip()]
+    blocked = [c for c in ch_list if c not in ALLOWED_READ_ONLY_CHANNELS]
+    if blocked:
+        raise ValueError(f"Blocked non-read-only Kalshi WS channel(s): {blocked}")
     return {
         "id": cmd_id,
         "cmd": "subscribe",
         "params": {
-            "channels": channels or ["ticker", "trade"],
+            "channels": ch_list,
             "market_tickers": [t.strip().upper() for t in tickers if t.strip()],
         },
     }
+
+
+def build_kalshi_ws_headers(
+    api_key_id: str,
+    private_key_pem: bytes | str,
+    ws_path: str = "/trade-api/ws/v2",
+    timestamp_ms: int | None = None,
+) -> dict[str, str]:
+    """Build signed read-only Kalshi WS v2 handshake headers (supports Ed25519 & RSA-PSS)."""
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ed25519, padding, rsa
+
+    pem_bytes = private_key_pem.encode("utf-8") if isinstance(private_key_pem, str) else private_key_pem
+    key = serialization.load_pem_private_key(pem_bytes, password=None)
+    ts_str = str(int(time.time() * 1000) if timestamp_ms is None else int(timestamp_ms))
+    msg = f"{ts_str}GET{ws_path}".encode("utf-8")
+
+    if isinstance(key, ed25519.Ed25519PrivateKey):
+        sig = key.sign(msg)
+    elif isinstance(key, rsa.RSAPrivateKey):
+        sig = key.sign(
+            msg,
+            padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.DIGEST_LENGTH),
+            hashes.SHA256(),
+        )
+    else:
+        raise ValueError(f"Unsupported Kalshi private key type: {type(key).__name__}")
+
+    return {
+        "KALSHI-ACCESS-KEY": api_key_id.strip(),
+        "KALSHI-ACCESS-TIMESTAMP": ts_str,
+        "KALSHI-ACCESS-SIGNATURE": base64.b64encode(sig).decode("ascii"),
+    }
+
+
+def load_ws_auth_headers(ws_url: str, key_id: str | None, key_path: str | None) -> dict[str, str] | None:
+    if not key_id or not key_path:
+        return None
+    pem = Path_read_bytes(key_path)
+    ws_path = urlparse(ws_url).path or "/trade-api/ws/v2"
+    return build_kalshi_ws_headers(key_id, pem, ws_path=ws_path)
+
+
+def Path_read_bytes(path_str: str) -> bytes:
+    with open(os.path.expanduser(path_str), "rb") as fh:
+        return fh.read()
 
 
 def _to_dollars(val: Any) -> float | None:
@@ -181,6 +236,8 @@ async def run_relay(
     batch_size: int = 25,
     flush_interval: float = 1.0,
     max_messages: int | None = None,
+    api_key_id: str | None = None,
+    private_key_path: str | None = None,
 ) -> None:
     clean_tickers = [t.strip().upper() for t in tickers if t.strip()]
     if not clean_tickers:
@@ -193,8 +250,13 @@ async def run_relay(
     async with httpx.AsyncClient(timeout=10.0) as client:
         while True:
             try:
+                auth_headers = load_ws_auth_headers(ws_url, api_key_id, private_key_path)
                 async with websockets.connect(
-                    ws_url, ssl=_SSL_CTX, ping_interval=20, ping_timeout=20
+                    ws_url,
+                    ssl=_SSL_CTX,
+                    additional_headers=auth_headers,
+                    ping_interval=20,
+                    ping_timeout=20,
                 ) as ws:
                     await ws.send(json.dumps(sub))
                     print(f"[relay-ws] subscribed {len(clean_tickers)} tickers -> {ingest_url}", flush=True)
@@ -232,8 +294,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Read-only Kalshi v2 -> FlatLine /mm/pro/ingest relay")
     parser.add_argument("--mode", choices=["rest", "ws"], default="rest")
     parser.add_argument("--tickers", default=os.getenv("KALSHI_PRO_TICKERS", ""))
-    parser.add_argument("--ws-url", default=os.getenv("KALSHI_WS_URL", DEFAULT_WS_URL))
-    parser.add_argument("--rest-base", default=os.getenv("KALSHI_REST_BASE", DEFAULT_REST_BASE))
+    parser.add_argument("--demo", action="store_true", help="Use Kalshi demo endpoints (mock funds only)")
+    parser.add_argument("--ws-url", default=os.getenv("KALSHI_WS_URL", ""))
+    parser.add_argument("--rest-base", default=os.getenv("KALSHI_REST_BASE", ""))
+    parser.add_argument("--api-key-id", default=os.getenv("KALSHI_API_KEY_ID", ""))
+    parser.add_argument("--private-key-path", default=os.getenv("KALSHI_PRIVATE_KEY_PATH", ""))
     parser.add_argument("--ingest-url", default=os.getenv("FLATLINE_INGEST_URL", DEFAULT_INGEST_URL))
     parser.add_argument("--channels", default="ticker,trade")
     parser.add_argument("--poll-interval", type=float, default=10.0)
@@ -243,11 +308,13 @@ def main() -> None:
     args = parser.parse_args()
     tickers = [t for t in args.tickers.split(",") if t.strip()]
     channels = [c.strip() for c in args.channels.split(",") if c.strip()]
+    ws_url = args.ws_url or (DEMO_WS_URL if args.demo else DEFAULT_WS_URL)
+    rest_base = args.rest_base or (DEMO_REST_BASE if args.demo else DEFAULT_REST_BASE)
     if args.mode == "rest":
         asyncio.run(
             run_rest_poll(
                 tickers=tickers,
-                rest_base=args.rest_base,
+                rest_base=rest_base,
                 ingest_url=args.ingest_url,
                 poll_interval=args.poll_interval,
                 book_depth=args.book_depth,
@@ -257,11 +324,13 @@ def main() -> None:
         asyncio.run(
             run_relay(
                 tickers=tickers,
-                ws_url=args.ws_url,
+                ws_url=ws_url,
                 ingest_url=args.ingest_url,
                 channels=channels,
                 batch_size=args.batch_size,
                 flush_interval=args.flush_interval,
+                api_key_id=args.api_key_id or None,
+                private_key_path=args.private_key_path or None,
             )
         )
 

@@ -173,3 +173,23 @@ class TestKalshiProRelay(unittest.TestCase):
         self.assertEqual(prev["returned"], 1)
         self.assertEqual(prev["rows"][0]["scalp_status"], "paper_approved")
         self.assertEqual(prev["rows"][0]["entry_limit"], 0.46)
+
+
+    def test_ws_read_only_channels_and_signing(self):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+        from kalshi_pro_relay import build_kalshi_ws_headers, build_subscribe_payload
+
+        with self.assertRaises(ValueError):
+            build_subscribe_payload(["KXBTC15M-26DEC241930-30"], channels=["ticker", "fill"])
+
+        priv = ed25519.Ed25519PrivateKey.generate()
+        pem = priv.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        hdrs = build_kalshi_ws_headers("demo-key-id", pem, timestamp_ms=1700000000000)
+        self.assertEqual(hdrs["KALSHI-ACCESS-KEY"], "demo-key-id")
+        self.assertEqual(hdrs["KALSHI-ACCESS-TIMESTAMP"], "1700000000000")
+        self.assertTrue(len(hdrs["KALSHI-ACCESS-SIGNATURE"]) > 20)
