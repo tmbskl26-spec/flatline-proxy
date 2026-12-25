@@ -222,7 +222,7 @@ async def mm_pro_research_preview(
 
             if sharp_sport not in sharp_cache:
                 try:
-                    sr = await client.get(f"{local_base}/sharp/odds", params={"sport": sharp_sport})
+                    sr = await client.get(f"{local_base}/sharp/odds", params={"sport": sharp_sport, "market": "moneyline", "limit": 100})
                     sharp_cache[sharp_sport] = sr.json().get("odds", []) if sr.status_code == 200 else []
                 except Exception:
                     sharp_cache[sharp_sport] = []

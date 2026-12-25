@@ -62,6 +62,8 @@ class TestFairValueResearch(unittest.TestCase):
 
         lal = parse_kalshi_game_ticker("KXLALIGAGAME-27JAN03VILSEV-VIL", "soccer")
         self.assertEqual((lal["away_name"], lal["home_name"]), ("Villarreal", "Sevilla"))
+        rvc = parse_kalshi_game_ticker("KXLALIGAGAME-27JAN02RVCATM-TIE", "soccer")
+        self.assertEqual((rvc["away_name"], rvc["home_name"], rvc["target_name"]), ("Rayo Vallecano", "Atletico Madrid", "Draw"))
 
         ncaab = parse_kalshi_game_ticker("KXNCAAMBGAME-26DEC28UWFLTARL-TARL", "ncaab")
         self.assertEqual((ncaab["away_name"], ncaab["home_name"]), ("West Florida", "Tarleton State"))

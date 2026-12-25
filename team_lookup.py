@@ -61,7 +61,7 @@ LALIGA_TEAMS = {
     "ALA": "Alaves", "ATH": "Athletic Club", "ATM": "Atletico Madrid", "BAR": "Barcelona",
     "BET": "Real Betis", "CEL": "Celta Vigo", "RCC": "Celta Vigo", "DEP": "Deportivo",
     "ESP": "Espanyol", "GET": "Getafe", "GIR": "Girona", "LPA": "Las Palmas",
-    "LEG": "Leganes", "MLL": "Mallorca", "OSA": "Osasuna", "RAY": "Rayo Vallecano",
+    "LEG": "Leganes", "MLL": "Mallorca", "OSA": "Osasuna", "RAY": "Rayo Vallecano", "RVC": "Rayo Vallecano",
     "RMA": "Real Madrid", "RSO": "Real Sociedad", "SAN": "Racing Santander",
     "SEV": "Sevilla", "VAL": "Valencia", "VLL": "Real Valladolid", "VIL": "Villarreal",
 }

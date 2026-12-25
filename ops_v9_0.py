@@ -48,7 +48,7 @@ def _best_cents(raw: Any) -> float | None:
     return best
 
 
-FLATLINE_VERSION = "v9.41"
+FLATLINE_VERSION = "v9.42"
 
 _OPS_CLIENT: httpx.AsyncClient | None = None
 _OPS_LIMITS = httpx.Limits(max_keepalive_connections=20, max_connections=50, keepalive_expiry=30.0)
