@@ -136,3 +136,11 @@ class TestKalshiProRelay(unittest.TestCase):
         self.assertEqual(p["cmd"], "subscribe")
         self.assertEqual(p["params"]["market_tickers"], ["KXBTC15M-26DEC241930-30"])
         self.assertEqual(p["params"]["channels"], ["ticker", "trade"])
+
+
+    def test_minutes_to_expiry_from_iso(self):
+        from kalshi_pro_relay import minutes_to_expiry_from_iso, _normalize_book_levels
+
+        self.assertEqual(minutes_to_expiry_from_iso("2026-12-25T01:00:00Z", now_ts=1798159200.0), 20.0)
+        self.assertIsNone(minutes_to_expiry_from_iso(None))
+        self.assertEqual(_normalize_book_levels([[59, "100"], [0.45, 50]]), [[0.59, 100.0], [0.45, 50.0]])
