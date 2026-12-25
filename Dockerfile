@@ -22,6 +22,7 @@ COPY v9_15_research.py .
 COPY mm_guards.py .
 COPY kalshi_pro_stream.py .
 COPY fair_value_research.py .
+COPY team_lookup.py .
 COPY kalshi_pro_router.py .
 COPY v9_16_mm_desk.py .
 COPY edgeforce_ports.py .

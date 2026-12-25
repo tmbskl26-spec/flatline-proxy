@@ -162,21 +162,28 @@ async def mm_pro_research_preview(
     only_allowed: bool = Query(True, description="Only evaluate tickers passing mm_guards"),
     limit: int = Query(15, ge=1, le=50),
 ) -> dict[str, Any]:
-    """Read-only, paper-only Monte Carlo + injury + sharp-book research preview for live streamed tickers."""
-    import httpx
+    """Read-only, paper-only Monte Carlo + exact sharp-book devig + team injury + outdoor weather."""
     import os
-    from fair_value_research import InjuryContext, run_matchup_monte_carlo
+    import httpx
+    from fair_value_research import (
+        InjuryContext,
+        WeatherInput,
+        run_matchup_monte_carlo,
+        sharp_consensus_from_odds,
+    )
+    from team_lookup import NFL_STADIUMS, count_team_kill_switches, parse_kalshi_game_ticker
 
     now = time.time()
     seen = set(_STREAM_STATE.tickers) | set(_STREAM_STATE.trades) | set(_STREAM_STATE.yes_books) | set(_STREAM_STATE.no_books)
     port = os.getenv("PORT", "8000")
     local_base = f"http://127.0.0.1:{port}"
 
-    injury_counts: dict[str, int] = {}
-    sharp_counts: dict[str, int] = {}
+    injury_cache: dict[str, list[dict[str, Any]]] = {}
+    sharp_cache: dict[str, list[dict[str, Any]]] = {}
+    weather_cache: dict[str, WeatherInput] = {}
     rows: list[dict[str, Any]] = []
 
-    async with httpx.AsyncClient(timeout=4.0) as client:
+    async with httpx.AsyncClient(timeout=4.5) as client:
         for tk in sorted(seen):
             if len(rows) >= limit:
                 break
@@ -188,28 +195,84 @@ async def mm_pro_research_preview(
             ask = snap.get("yes_ask_dollars")
             if mid_c is None or bid is None or ask is None:
                 continue
+
             sport = _series_to_sport(tk) or "nba"
             espn_sport = "cbb" if sport == "ncaab" else ("cfb" if sport == "ncaaf" else sport)
+            parsed = parse_kalshi_game_ticker(tk, sport)
 
-            if espn_sport not in injury_counts:
+            if espn_sport not in injury_cache:
                 try:
                     ir = await client.get(f"{local_base}/espn/injuries/{espn_sport}")
-                    injury_counts[espn_sport] = int(ir.json().get("kill_switch_count", 0)) if ir.status_code == 200 else 0
+                    injury_cache[espn_sport] = ir.json().get("kill_switches", []) if ir.status_code == 200 else []
                 except Exception:
-                    injury_counts[espn_sport] = 0
+                    injury_cache[espn_sport] = []
 
-            if sport not in sharp_counts:
+            if sport not in sharp_cache:
                 try:
                     sr = await client.get(f"{local_base}/sharp/odds", params={"sport": espn_sport})
-                    sharp_counts[sport] = int(sr.json().get("count", 0)) if sr.status_code == 200 else 0
+                    sharp_cache[sport] = sr.json().get("odds", []) if sr.status_code == 200 else []
                 except Exception:
-                    sharp_counts[sport] = 0
+                    sharp_cache[sport] = []
+
+            # Exact devigged sharp consensus when matchup resolves
+            matched_sharp = None
+            if parsed["home_name"] and parsed["away_name"] and parsed["target_name"]:
+                matched_sharp = sharp_consensus_from_odds(
+                    sharp_cache[sport],
+                    home_team=parsed["home_name"],
+                    away_team=parsed["away_name"],
+                    target_team=parsed["target_name"],
+                )
 
             base_p = max(0.01, min(0.99, float(mid_c) / 100.0))
+            if matched_sharp is not None:
+                sharp_p = float(matched_sharp["sharp_prob"])
+                fair_source = f"sharp_books({matched_sharp['books_used']})"
+            else:
+                sharp_p = base_p
+                fair_source = "kalshi_mid_fallback"
+
+            # Team-specific ESPN injury counts
+            team_ks = count_team_kill_switches(injury_cache[espn_sport], parsed["target_name"])
+            opp_name = parsed["away_name"] if parsed["target_name"] == parsed["home_name"] else parsed["home_name"]
+            opp_ks = count_team_kill_switches(injury_cache[espn_sport], opp_name)
+
+            # Free Open-Meteo weather for outdoor NFL stadiums
+            wx_input = None
+            if sport == "nfl" and parsed["home_code"] in NFL_STADIUMS:
+                hc = parsed["home_code"]
+                if hc not in weather_cache:
+                    lat, lon, is_dome = NFL_STADIUMS[hc]
+                    if is_dome:
+                        weather_cache[hc] = WeatherInput(is_dome=True)
+                    else:
+                        try:
+                            wr = await client.get(
+                                "https://api.open-meteo.com/v1/forecast",
+                                params={
+                                    "latitude": lat,
+                                    "longitude": lon,
+                                    "current": "temperature_2m,precipitation,wind_speed_10m",
+                                    "temperature_unit": "fahrenheit",
+                                    "wind_speed_unit": "mph",
+                                },
+                            )
+                            cur = wr.json().get("current", {}) if wr.status_code == 200 else {}
+                            weather_cache[hc] = WeatherInput(
+                                temp_f=float(cur.get("temperature_2m", 65.0)),
+                                precip_mm=float(cur.get("precipitation", 0.0)),
+                                wind_mph=float(cur.get("wind_speed_10m", 0.0)),
+                                is_dome=False,
+                            )
+                        except Exception:
+                            weather_cache[hc] = WeatherInput()
+                wx_input = weather_cache[hc]
+
             mc = run_matchup_monte_carlo(
                 sport=sport,
-                sharp_prob=base_p,
-                injury=InjuryContext(team_kill_switches=injury_counts[espn_sport]),
+                sharp_prob=sharp_p,
+                injury=InjuryContext(team_kill_switches=team_ks, opp_kill_switches=opp_ks),
+                weather=wx_input,
                 sharp_weight=sharp_weight,
                 trials=trials,
                 seed=42,
@@ -218,19 +281,22 @@ async def mm_pro_research_preview(
             rows.append({
                 "ticker": tk,
                 "sport": sport,
+                "matchup": f"{parsed['away_code']}@{parsed['home_code']}" if parsed["away_code"] and parsed["home_code"] else None,
                 "mid_cents": mid_c,
                 "spread_cents": snap.get("spread_cents"),
-                "sharp_odds_rows_live": sharp_counts[sport],
-                "league_injury_kill_switches": injury_counts[espn_sport],
+                "fair_source": fair_source,
                 "sharp_prob": mc["sharp_prob"],
                 "mc_prob": mc["mc_prob"],
                 "mc_se": mc["mc_se"],
                 "blended_fair_prob": mc["blended_fair_prob"],
                 "edge_vs_mid_cents": edge_c,
+                "team_injury_ks": team_ks,
+                "opp_injury_ks": opp_ks,
                 "weather_note": mc["weather"]["note"],
                 "paper_only": True,
             })
 
+    rows.sort(key=lambda r: abs(r["edge_vs_mid_cents"]), reverse=True)
     return {
         "ok": True,
         "execution_mode": "paper_only",

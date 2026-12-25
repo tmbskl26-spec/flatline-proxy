@@ -65,5 +65,21 @@ class TestFairValueResearch(unittest.TestCase):
         self.assertEqual(_series_to_sport("KXEPLGAME-27JAN06LEEMCI-MCI"), "soccer")
 
 
+    def test_parse_kalshi_game_ticker(self):
+        from team_lookup import count_team_kill_switches, parse_kalshi_game_ticker
+
+        nfl = parse_kalshi_game_ticker("KXNFLGAME-27JAN03DENNE-DEN", "nfl")
+        self.assertEqual(nfl["away_name"], "Denver Broncos")
+        self.assertEqual(nfl["home_name"], "New England Patriots")
+        self.assertEqual(nfl["target_name"], "Denver Broncos")
+
+        nhl = parse_kalshi_game_ticker("KXNHLGAME-26DEC31MTLTB-TB", "nhl")
+        self.assertEqual(nhl["away_name"], "Montreal Canadiens")
+        self.assertEqual(nhl["home_name"], "Tampa Bay Lightning")
+
+        ks = [{"team": "Denver Broncos"}, {"team": "Miami Heat"}]
+        self.assertEqual(count_team_kill_switches(ks, "Denver Broncos"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

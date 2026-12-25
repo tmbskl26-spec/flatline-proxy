@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v9.39 — Pro Prediction &amp; Forecasting Terminal</title>
+<title>FlatLine Pro v9.40 — Pro Prediction &amp; Forecasting Terminal</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -2404,7 +2404,7 @@ if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded'
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px">
     <div id="flProScreenerOut"></div>
     <div id="flProScalpOut"></div>
-    <div id="flProArbOut"></div>
+    <div id="flProArbOut"></div><div id="flProResearchOut" style="margin-top:8px"></div>
   </div>
 </section>
 <script>
@@ -2429,9 +2429,10 @@ if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded'
     Promise.all([
       fetch(px+'/mm/pro/screener?limit=10').then(function(r){return r.json();}),
       fetch(px+'/mm/pro/scalp-preview?edge_cents='+encodeURIComponent(edge)+'&limit=10').then(function(r){return r.json();}),
-      fetch(px+'/scanner/soccer-3way-arb').then(function(r){return r.json();})
+      fetch(px+'/scanner/soccer-3way-arb').then(function(r){return r.json();}),
+      fetch(px+'/mm/pro/research-preview?limit=12').then(function(r){return r.json();})
     ]).then(function(res){
-      var scr=res[0]||{},sc=res[1]||{},arb=res[2]||{};
+      var scr=res[0]||{},sc=res[1]||{},arb=res[2]||{},rs=res[3]||{};
       document.getElementById('flProScreenerOut').innerHTML=tbl(
         'Screener ('+(scr.messages_ingested||0)+' msgs)',
         ['Ticker','Mid/Sp','5m $','YES%','Gate'],
@@ -2447,6 +2448,7 @@ if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded'
         ['Event','BidΣ/AskΣ','Maker/$100','Taker/$100'],
         (arb.tightest_all||[]).slice(0,5).map(function(r){return[r.title||r.event_ticker,(r.sum_yes_bid_cents||0)+'/'+(r.sum_yes_ask_cents||0)+'¢','$'+Number(r.maker_net_per_100_usd||0).toFixed(2),'$'+Number(r.taker_net_per_100_usd||0).toFixed(2)];})
       );
+      var ro=document.getElementById('flProResearchOut');if(ro){ro.innerHTML=tbl('Monte Carlo Research ('+(rs.returned||0)+' matched · '+(rs.trials||5000)+' trials)',['Ticker','Source','Fair%','Edge¢','Inj','Wx'],(rs.rows||[]).map(function(r){return[r.ticker,r.fair_source,(r.blended_fair_prob*100).toFixed(1)+'%',(r.edge_vs_mid_cents>=0?'+':'')+r.edge_vs_mid_cents+'¢',r.team_injury_ks+'/'+r.opp_injury_ks,r.weather_note||'—'];}));}
       if(st)st.textContent='Updated · data age '+(sc.data_age_ms!=null?Math.round(sc.data_age_ms/1000)+'s':'—')+' · paper_only';
     }).catch(function(e){if(st)st.textContent='Error loading panels: '+(e&&e.message||e);});
   });
