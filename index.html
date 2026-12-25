@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FlatLine Pro v9.37 — Pro Prediction &amp; Forecasting Terminal</title>
+<title>FlatLine Pro v9.38 — Pro Prediction &amp; Forecasting Terminal</title>
 <style>
 :root{--bg:#060d1b;--nav:#0a1528;--p:#0f1e36;--s:#0b172b;--l:#1e3558;--t:#e6edf7;--m:#8fa3c0;--c:#22d3ee;--g:#10b981;--a:#f59e0b;--r:#f43f5e}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -2389,6 +2389,66 @@ if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded'
         var sb=document.getElementById('mmStateBtn');if(sb)sb.click();
       })
       .catch(function(e){if(st)st.textContent='Close failed: '+e.message;});
+  });
+})();
+</script>
+<section id="flProEdgePanel" style="margin:14px auto;max-width:1280px;padding:12px 14px;border:1px solid rgba(255,255,255,.12);border-radius:10px;background:rgba(15,23,42,.55);font-size:12px">
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+    <strong>Kalshi Pro Screener · Strict Scalp Preview · Soccer 3-Way Arb</strong>
+    <div style="display:flex;gap:6px;align-items:center">
+      <label style="font-size:11px;opacity:.8">Edge ¢ <input id="flEdgeCents" type="number" step="0.5" min="0.5" max="20" value="4.0" style="width:52px;padding:2px 4px;border-radius:4px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.35);color:inherit"></label>
+      <button id="flProRefreshBtn" type="button" style="padding:4px 10px;border-radius:6px;border:1px solid rgba(56,189,248,.5);background:rgba(56,189,248,.18);color:inherit;cursor:pointer">Refresh Live</button>
+    </div>
+  </div>
+  <div id="flProStatus" class="mut" style="font-size:11px;margin-bottom:6px">Click Refresh Live to load /mm/pro/screener, /mm/pro/scalp-preview &amp; /scanner/soccer-3way-arb.</div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px">
+    <div id="flProScreenerOut"></div>
+    <div id="flProScalpOut"></div>
+    <div id="flProArbOut"></div>
+  </div>
+</section>
+<script>
+(function(){
+  var btn=document.getElementById('flProRefreshBtn');
+  if(!btn)return;
+  function esc(s){return String(s==null?'':s).replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c];});}
+  function base(){return (typeof getPx==='function')?getPx():'';}
+  function tbl(title,cols,rows){
+    if(!rows.length)return '<div><strong>'+esc(title)+'</strong><div class="mut" style="font-size:11px;margin-top:4px">No rows.</div></div>';
+    var h='<div><strong>'+esc(title)+'</strong><div class="tw" style="margin-top:4px"><table><thead><tr>';
+    cols.forEach(function(c){h+='<th>'+esc(c)+'</th>';});
+    h+='</tr></thead><tbody>';
+    rows.forEach(function(r){h+='<tr>';r.forEach(function(v){h+='<td class="mono">'+esc(v)+'</td>';});h+='</tr>';});
+    return h+'</tbody></table></div></div>';
+  }
+  btn.addEventListener('click',function(){
+    var st=document.getElementById('flProStatus');
+    var edge=parseFloat((document.getElementById('flEdgeCents')&&document.getElementById('flEdgeCents').value)||'4.0')||4.0;
+    var px=base();
+    if(st)st.textContent='Loading live Kalshi Pro & EdgeForce data…';
+    Promise.all([
+      fetch(px+'/mm/pro/screener?limit=10').then(function(r){return r.json();}),
+      fetch(px+'/mm/pro/scalp-preview?edge_cents='+encodeURIComponent(edge)+'&limit=10').then(function(r){return r.json();}),
+      fetch(px+'/scanner/soccer-3way-arb').then(function(r){return r.json();})
+    ]).then(function(res){
+      var scr=res[0]||{},sc=res[1]||{},arb=res[2]||{};
+      document.getElementById('flProScreenerOut').innerHTML=tbl(
+        'Screener ('+(scr.messages_ingested||0)+' msgs)',
+        ['Ticker','Mid/Sp','5m $','YES%','Gate'],
+        (scr.rows||[]).map(function(r){return[r.ticker,(r.mid_cents!=null?r.mid_cents:'—')+'/'+(r.spread_cents!=null?r.spread_cents:'—')+'¢','$'+Number(r.taker_5m_usd||0).toFixed(0),r.yes_taker_pct!=null?r.yes_taker_pct+'%':'—',r.allowed_for_mm?'OK':(r.reject_reason||'BLK')];})
+      );
+      document.getElementById('flProScalpOut').innerHTML=tbl(
+        'Strict Scalp Preview ('+edge+'¢ edge)',
+        ['Ticker','In/Out','Net/ct','Status'],
+        (sc.rows||[]).map(function(r){return[r.ticker,r.entry_limit+'/'+r.exit_limit,r.expected_net_per_contract!=null?'$'+Number(r.expected_net_per_contract).toFixed(4):'—',r.scalp_status||'—'];})
+      );
+      document.getElementById('flProArbOut').innerHTML=tbl(
+        'Soccer 3-Way Arb ('+(arb.events_evaluated||0)+' ev)',
+        ['Event','BidΣ/AskΣ','Maker/$100','Taker/$100'],
+        (arb.tightest_all||[]).slice(0,5).map(function(r){return[r.title||r.event_ticker,(r.sum_yes_bid_cents||0)+'/'+(r.sum_yes_ask_cents||0)+'¢','$'+Number(r.maker_net_per_100_usd||0).toFixed(2),'$'+Number(r.taker_net_per_100_usd||0).toFixed(2)];})
+      );
+      if(st)st.textContent='Updated · data age '+(sc.data_age_ms!=null?Math.round(sc.data_age_ms/1000)+'s':'—')+' · paper_only';
+    }).catch(function(e){if(st)st.textContent='Error loading panels: '+(e&&e.message||e);});
   });
 })();
 </script>
