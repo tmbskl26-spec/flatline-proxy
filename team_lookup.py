@@ -63,7 +63,7 @@ LALIGA_TEAMS = {
     "ESP": "Espanyol", "GET": "Getafe", "GIR": "Girona", "LPA": "Las Palmas",
     "LEG": "Leganes", "MLL": "Mallorca", "OSA": "Osasuna", "RAY": "Rayo Vallecano", "RVC": "Rayo Vallecano",
     "RMA": "Real Madrid", "RSO": "Real Sociedad", "SAN": "Racing Santander",
-    "SEV": "Sevilla", "VAL": "Valencia", "VLL": "Real Valladolid", "VIL": "Villarreal",
+    "SEV": "Sevilla", "VAL": "Valencia", "VCF": "Valencia", "LEV": "Levante", "VLL": "Real Valladolid", "VIL": "Villarreal",
 }
 
 SERIEA_TEAMS = {
@@ -87,7 +87,7 @@ BUNDESLIGA_TEAMS = {
 
 LIGUE1_TEAMS = {
     "ANG": "Angers", "AUX": "Auxerre", "BRE": "Brest", "FCL": "Lorient",
-    "HAC": "Le Havre", "LIL": "Lille", "LOS": "Lille", "LYO": "Lyon", "OL": "Lyon",
+    "HAC": "Le Havre", "LIL": "Lille", "STB": "Brest", "OLM": "Marseille", "LOS": "Lille", "LYO": "Lyon", "OL": "Lyon",
     "MAN": "Le Mans", "MON": "Monaco", "ASM": "Monaco", "MPL": "Montpellier",
     "NAN": "Nantes", "NIC": "Nice", "OGC": "Nice", "OM": "Marseille", "MAR": "Marseille",
     "PSG": "Paris Saint-Germain", "RCS": "Strasbourg", "STR": "Strasbourg",

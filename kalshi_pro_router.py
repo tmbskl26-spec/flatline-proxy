@@ -155,6 +155,92 @@ def _series_to_sport(ticker: str) -> str | None:
     return None
 
 
+
+_ODDS_API_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_ODDS_API_BUDGET: dict[str, Any] = {"day": "", "used": 0, "remaining": None}
+
+
+def _odds_api_sport_key(ticker: str, sport: str) -> str | None:
+    t = ticker.upper()
+    if t.startswith("KXEPLGAME"):
+        return "soccer_epl"
+    if t.startswith("KXLALIGAGAME"):
+        return "soccer_spain_la_liga"
+    if t.startswith("KXSERIEAGAME"):
+        return "soccer_italy_serie_a"
+    if t.startswith("KXBUNDESLIGAGAME"):
+        return "soccer_germany_bundesliga"
+    if t.startswith("KXLIGUE1GAME"):
+        return "soccer_france_ligue_one"
+    if t.startswith("KXMLSGAME"):
+        return "soccer_usa_mls"
+    return {
+        "nba": "basketball_nba",
+        "nhl": "icehockey_nhl",
+        "nfl": "americanfootball_nfl",
+        "ncaab": "basketball_ncaab",
+        "ncaaf": "americanfootball_ncaaf",
+    }.get(sport)
+
+
+async def _fetch_odds_api_fallback(client: httpx.AsyncClient, sport_key: str) -> list[dict[str, Any]]:
+    import os
+    from datetime import datetime, timezone
+
+    api_key = os.getenv("ODDS_API_KEY", "").strip()
+    if not api_key or not sport_key:
+        return []
+    ttl = float(os.getenv("ODDS_API_CACHE_TTL_SEC", "21600"))
+    daily_cap = int(os.getenv("ODDS_API_DAILY_BUDGET", "12"))
+    now = time.time()
+    cached = _ODDS_API_CACHE.get(sport_key)
+    if cached and (now - cached[0]) < ttl:
+        return cached[1]
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if _ODDS_API_BUDGET["day"] != today:
+        _ODDS_API_BUDGET["day"] = today
+        _ODDS_API_BUDGET["used"] = 0
+    if _ODDS_API_BUDGET["used"] >= daily_cap:
+        return cached[1] if cached else []
+    try:
+        r = await client.get(
+            f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds",
+            params={"apiKey": api_key, "regions": "us", "markets": "h2h", "oddsFormat": "decimal"},
+            timeout=6.0,
+        )
+        rem = r.headers.get("x-requests-remaining")
+        if rem is not None:
+            _ODDS_API_BUDGET["remaining"] = int(float(rem))
+        _ODDS_API_BUDGET["used"] += 1
+        if r.status_code != 200:
+            return cached[1] if cached else []
+        rows: list[dict[str, Any]] = []
+        for ev in r.json():
+            home, away = ev.get("home_team"), ev.get("away_team")
+            if not home or not away:
+                continue
+            for bm in ev.get("bookmakers", []):
+                bkey = bm.get("key") or "unknown"
+                for mkt in bm.get("markets", []):
+                    if mkt.get("key") != "h2h":
+                        continue
+                    for out in mkt.get("outcomes", []):
+                        price = float(out.get("price") or 0)
+                        if price > 1.0:
+                            rows.append({
+                                "sportsbook": bkey,
+                                "market_type": "moneyline",
+                                "home_team": home,
+                                "away_team": away,
+                                "selection": out.get("name"),
+                                "odds_probability": round(1.0 / price, 5),
+                            })
+        _ODDS_API_CACHE[sport_key] = (now, rows)
+        return rows
+    except Exception:
+        return cached[1] if cached else []
+
+
 def _sharp_sport_for_ticker(ticker: str, sport: str) -> str:
     """Map ticker/sport to a verified /sharp/odds sport slug."""
     t = ticker.upper()
@@ -229,6 +315,7 @@ async def mm_pro_research_preview(
 
             # Exact devigged sharp consensus when matchup resolves
             matched_sharp = None
+            matched_via = "sharp_books"
             if parsed["home_name"] and parsed["away_name"] and parsed["target_name"] and parsed["target_name"] != "Draw":
                 matched_sharp = sharp_consensus_from_odds(
                     sharp_cache[sharp_sport],
@@ -236,11 +323,23 @@ async def mm_pro_research_preview(
                     away_team=parsed["away_name"],
                     target_team=parsed["target_name"],
                 )
+                if matched_sharp is None:
+                    oa_key = _odds_api_sport_key(tk, sport)
+                    if oa_key:
+                        oa_rows = await _fetch_odds_api_fallback(client, oa_key)
+                        matched_sharp = sharp_consensus_from_odds(
+                            oa_rows,
+                            home_team=parsed["home_name"],
+                            away_team=parsed["away_name"],
+                            target_team=parsed["target_name"],
+                        )
+                        if matched_sharp is not None:
+                            matched_via = "odds_api"
 
             base_p = max(0.01, min(0.99, float(mid_c) / 100.0))
             if matched_sharp is not None:
                 sharp_p = float(matched_sharp["sharp_prob"])
-                fair_source = f"sharp_books({matched_sharp['books_used']})"
+                fair_source = f"{matched_via}({matched_sharp['books_used']})"
             else:
                 sharp_p = base_p
                 fair_source = "kalshi_mid_fallback"
@@ -316,5 +415,7 @@ async def mm_pro_research_preview(
         "sharp_weight": sharp_weight,
         "trials": trials,
         "returned": len(rows),
+        "odds_api_used_today": _ODDS_API_BUDGET["used"],
+        "odds_api_remaining": _ODDS_API_BUDGET["remaining"],
         "rows": rows,
     }
