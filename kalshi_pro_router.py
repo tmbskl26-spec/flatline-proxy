@@ -63,3 +63,73 @@ async def mm_pro_screener(
         "last_ingest_ts": _STREAM_META["last_ingest_ts"],
         "rows": rows[:limit],
     }
+
+
+@router.get("/mm/pro/scalp-preview")
+async def mm_pro_scalp_preview(
+    edge_cents: float = Query(4.0, ge=0.5, le=20.0, description="Hypothetical fair-value edge above mid in cents"),
+    only_allowed: bool = Query(True, description="Only evaluate tickers passing mm_guards"),
+    limit: int = Query(20, ge=1, le=100),
+) -> dict[str, Any]:
+    """Read-only preview feeding live Kalshi Pro screener spreads into plan_strict_scalp."""
+    from edgeforce_ports import ScalpPlanRequest, plan_strict_scalp
+
+    now = time.time()
+    seen = set(_STREAM_STATE.tickers) | set(_STREAM_STATE.trades) | set(_STREAM_STATE.yes_books) | set(_STREAM_STATE.no_books)
+    age_ms = 0.0
+    if _STREAM_META.get("last_ingest_ts") is not None:
+        age_ms = max(0.0, (now - float(_STREAM_META["last_ingest_ts"])) * 1000.0)
+
+    rows: list[dict[str, Any]] = []
+    for tk in seen:
+        snap = _STREAM_STATE.snapshot(tk, now_ts=now)
+        if only_allowed and not snap.get("allowed_for_mm"):
+            continue
+        bid = snap.get("yes_bid_dollars")
+        ask = snap.get("yes_ask_dollars")
+        mid_c = snap.get("mid_cents")
+        if bid is None or ask is None or mid_c is None:
+            continue
+        fair_p = round(min(0.99, max(0.01, (float(mid_c) + float(edge_cents)) / 100.0)), 4)
+        ser = tk.split("-", 1)[0] if "-" in tk else tk
+        plan = plan_strict_scalp(
+            ScalpPlanRequest(
+                venue="kalshi",
+                market_id=tk,
+                series=ser,
+                fair_probability=fair_p,
+                best_bid=float(bid),
+                best_ask=float(ask),
+                buy_limit=float(bid),
+                market_data_age_ms=round(age_ms, 1),
+            )
+        )
+        rows.append({
+            "ticker": tk,
+            "series": ser,
+            "mid_cents": mid_c,
+            "spread_cents": snap.get("spread_cents"),
+            "minutes_to_expiry": snap.get("minutes_to_expiry"),
+            "allowed_for_mm": snap.get("allowed_for_mm"),
+            "fair_probability": fair_p,
+            "scalp_status": plan.get("status"),
+            "entry_limit": plan.get("entry_limit"),
+            "exit_limit": plan.get("exit_limit"),
+            "buy_fee_per_contract": plan.get("buy_fee_per_contract"),
+            "sell_fee_per_contract": plan.get("sell_fee_per_contract"),
+            "expected_net_per_contract": plan.get("expected_net_per_contract"),
+            "reasons": plan.get("reasons", []),
+        })
+
+    rows.sort(
+        key=lambda r: (r["scalp_status"] == "paper_approved", r.get("expected_net_per_contract") or -999.0),
+        reverse=True,
+    )
+    return {
+        "ok": True,
+        "execution_mode": "paper_only",
+        "edge_cents_assumed": edge_cents,
+        "data_age_ms": round(age_ms, 1),
+        "returned": min(len(rows), limit),
+        "rows": rows[:limit],
+    }

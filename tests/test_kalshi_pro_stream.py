@@ -144,3 +144,32 @@ class TestKalshiProRelay(unittest.TestCase):
         self.assertEqual(minutes_to_expiry_from_iso("2026-12-25T01:00:00Z", now_ts=1798159200.0), 20.0)
         self.assertIsNone(minutes_to_expiry_from_iso(None))
         self.assertEqual(_normalize_book_levels([[59, "100"], [0.45, 50]]), [[0.59, 100.0], [0.45, 50.0]])
+
+
+    def test_scalp_preview_from_stream(self):
+        import asyncio
+        import kalshi_pro_router as kpr
+
+        kpr._STREAM_STATE = kpr.KalshiProStreamState(lookback_sec=300)
+        kpr._STREAM_META["messages_ingested"] = 0
+        kpr._STREAM_META["last_ingest_ts"] = None
+        asyncio.run(
+            kpr.mm_pro_ingest({
+                "messages": [
+                    {
+                        "type": "ticker",
+                        "msg": {
+                            "market_ticker": "KXNHLGAME-26DEC26TBFLA-TB",
+                            "yes_bid_dollars": 0.46,
+                            "yes_ask_dollars": 0.47,
+                            "minutes_to_expiry": 120.0,
+                        },
+                    }
+                ]
+            })
+        )
+        prev = asyncio.run(kpr.mm_pro_scalp_preview(edge_cents=4.0, only_allowed=True, limit=10))
+        self.assertTrue(prev["ok"])
+        self.assertEqual(prev["returned"], 1)
+        self.assertEqual(prev["rows"][0]["scalp_status"], "paper_approved")
+        self.assertEqual(prev["rows"][0]["entry_limit"], 0.46)
