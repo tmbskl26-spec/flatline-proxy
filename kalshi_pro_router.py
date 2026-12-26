@@ -46,15 +46,32 @@ async def mm_pro_ingest(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
 @router.get("/mm/pro/screener")
 async def mm_pro_screener(
     only_allowed: bool = Query(False, description="Filter to markets passing mm_guards"),
+    sports: str | None = Query(None, description="Comma-separated sport filter, e.g. nba,nfl,nhl"),
     limit: int = Query(50, ge=1, le=200),
 ) -> dict[str, Any]:
     """Return Kalshi Pro-style screener rows (sub-cent spread, 5m taker flow, skew, gate status)."""
     now = time.time()
     seen = set(_STREAM_STATE.tickers) | set(_STREAM_STATE.trades) | set(_STREAM_STATE.yes_books) | set(_STREAM_STATE.no_books)
-    rows = [_STREAM_STATE.snapshot(tk, now_ts=now) for tk in seen]
-    if only_allowed:
-        rows = [r for r in rows if r["allowed_for_mm"]]
-    rows.sort(key=lambda r: (r["allowed_for_mm"], r["taker_5m_usd"], r["yes_size_usd"] + r["no_size_usd"]), reverse=True)
+    sport_filter = _parse_sports_filter(sports)
+    rows = []
+    for tk in seen:
+        sp = _series_to_sport(tk)
+        if sport_filter and sp not in sport_filter:
+            continue
+        snap = _STREAM_STATE.snapshot(tk, now_ts=now)
+        snap["sport"] = sp
+        if only_allowed and not snap["allowed_for_mm"]:
+            continue
+        rows.append(snap)
+    rows.sort(
+        key=lambda r: (
+            1 if r["allowed_for_mm"] else 0,
+            -SPORT_PRIORITY.get(r.get("sport") or "", 99),
+            r["taker_5m_usd"],
+            r["yes_size_usd"] + r["no_size_usd"],
+        ),
+        reverse=True,
+    )
     return {
         "lookback_sec": _STREAM_STATE.lookback_sec,
         "tracked_tickers": len(seen),
@@ -155,6 +172,24 @@ def _series_to_sport(ticker: str) -> str | None:
     return None
 
 
+SPORT_PRIORITY: dict[str, int] = {
+    "nba": 0,
+    "nfl": 1,
+    "nhl": 2,
+    "soccer": 3,
+    "ncaaf": 4,
+    "ncaab": 5,
+    "mlb": 6,
+}
+
+
+def _parse_sports_filter(sports: Any) -> set[str] | None:
+    if not isinstance(sports, str) or not sports.strip():
+        return None
+    allowed = {s.strip().lower() for s in sports.split(",") if s.strip()}
+    return allowed or None
+
+
 
 _ODDS_API_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _ODDS_API_BUDGET: dict[str, Any] = {"day": "", "used": 0, "soccer_used": 0, "remaining": None}
@@ -197,7 +232,7 @@ async def _fetch_odds_api_fallback(client: httpx.AsyncClient, sport_key: str) ->
     if cached and (now - cached[0]) < ttl:
         return cached[1]
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    soccer_cap = int(os.getenv("ODDS_API_SOCCER_DAILY_BUDGET", "4"))
+    soccer_cap = int(os.getenv("ODDS_API_SOCCER_DAILY_BUDGET", "2"))
     is_soccer = sport_key.startswith("soccer_")
     if _ODDS_API_BUDGET["day"] != today:
         _ODDS_API_BUDGET["day"] = today
@@ -265,6 +300,7 @@ async def mm_pro_research_preview(
     sharp_weight: float = Query(0.70, ge=0.0, le=1.0, description="Blend weight on devigged sharp consensus"),
     trials: int = Query(5000, ge=500, le=20000, description="Monte Carlo simulation trials"),
     only_allowed: bool = Query(True, description="Only evaluate tickers passing mm_guards"),
+    sports: str | None = Query(None, description="Comma-separated sport filter, e.g. nba,nfl,nhl"),
     limit: int = Query(40, ge=1, le=100),
 ) -> dict[str, Any]:
     """Read-only, paper-only Monte Carlo + exact sharp-book devig + team injury + outdoor weather."""
@@ -288,8 +324,14 @@ async def mm_pro_research_preview(
     weather_cache: dict[str, WeatherInput] = {}
     rows: list[dict[str, Any]] = []
 
+    sport_filter = _parse_sports_filter(sports)
+    ordered_tickers = sorted(
+        seen,
+        key=lambda tk: (SPORT_PRIORITY.get(_series_to_sport(tk) or "", 99), tk),
+    )
+
     async with httpx.AsyncClient(timeout=4.5) as client:
-        for tk in sorted(seen):
+        for tk in ordered_tickers:
             snap = _STREAM_STATE.snapshot(tk, now_ts=now)
             if only_allowed and not snap.get("allowed_for_mm"):
                 continue
@@ -300,6 +342,8 @@ async def mm_pro_research_preview(
                 continue
 
             sport = _series_to_sport(tk) or "nba"
+            if sport_filter and sport not in sport_filter:
+                continue
             espn_sport = "cbb" if sport == "ncaab" else ("cfb" if sport == "ncaaf" else sport)
             sharp_sport = _sharp_sport_for_ticker(tk, sport)
             parsed = parse_kalshi_game_ticker(tk, sport)
@@ -413,13 +457,27 @@ async def mm_pro_research_preview(
                 "paper_only": True,
             })
 
-    rows.sort(key=lambda r: abs(r["edge_vs_mid_cents"]), reverse=True)
+    rows.sort(
+        key=lambda r: (
+            r["fair_source"] != "kalshi_mid_fallback",
+            abs(r["edge_vs_mid_cents"]),
+            -SPORT_PRIORITY.get(r["sport"], 99),
+        ),
+        reverse=True,
+    )
+    sport_counts: dict[str, int] = {}
+    for r in rows[:limit]:
+        sp = r["sport"]
+        sport_counts[sp] = sport_counts.get(sp, 0) + 1
     return {
         "ok": True,
         "execution_mode": "paper_only",
         "sharp_weight": sharp_weight,
         "trials": trials,
         "returned": min(len(rows), limit),
+        "sport_counts": sport_counts,
+        "odds_api_daily_cap": int(os.getenv("ODDS_API_DAILY_BUDGET", "12")),
+        "odds_api_soccer_daily_cap": int(os.getenv("ODDS_API_SOCCER_DAILY_BUDGET", "2")),
         "odds_api_used_today": _ODDS_API_BUDGET["used"],
         "odds_api_soccer_used_today": _ODDS_API_BUDGET["soccer_used"],
         "odds_api_remaining": _ODDS_API_BUDGET["remaining"],
