@@ -72,6 +72,12 @@ def devig_multiplicative(team_implied: float, opp_implied: float) -> Tuple[float
     return round(p_team, 6), round(p_opp, 6)
 
 
+def _norm_team_text(name: str) -> str:
+    import unicodedata
+    s = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode("ascii")
+    return " ".join(s.lower().replace("-", " ").replace(".", " ").split())
+
+
 def sharp_consensus_from_odds(
     odds_rows: Sequence[Dict[str, Any]],
     *,
@@ -80,32 +86,46 @@ def sharp_consensus_from_odds(
     target_team: str,
     market_type: str = "moneyline",
 ) -> Optional[Dict[str, Any]]:
-    """Aggregate devigged sharp-book probabilities from /sharp/odds rows."""
-    h_low, a_low, t_low = home_team.lower(), away_team.lower(), target_team.lower()
+    """Aggregate devigged sharp-book probabilities (2-way or 3-way soccer)."""
+    h_low = _norm_team_text(home_team)
+    a_low = _norm_team_text(away_team)
+    t_low = _norm_team_text(target_team)
     by_book: Dict[str, Dict[str, float]] = {}
 
     for row in odds_rows:
         if row.get("market_type") not in (market_type, "h2h", "moneyline"):
             continue
-        rh = str(row.get("home_team") or "").lower()
-        ra = str(row.get("away_team") or "").lower()
-        if not ((h_low in rh or rh in h_low) and (a_low in ra or ra in a_low)):
+        rh = _norm_team_text(row.get("home_team") or "")
+        ra = _norm_team_text(row.get("away_team") or "")
+        if not ((h_low and rh and (h_low in rh or rh in h_low)) and (a_low and ra and (a_low in ra or ra in a_low))):
             continue
         prob = row.get("odds_probability")
         if prob is None or not (0.0 < float(prob) < 1.0):
             continue
         book = str(row.get("sportsbook") or "unknown").lower()
-        sel = str(row.get("selection") or "").lower()
+        sel = _norm_team_text(row.get("selection") or "")
         entry = by_book.setdefault(book, {})
-        if h_low in sel or sel in h_low:
+        if sel in ("draw", "tie"):
+            entry["draw"] = float(prob)
+        elif h_low and sel and (h_low in sel or sel in h_low):
             entry["home"] = float(prob)
-        elif a_low in sel or sel in a_low:
+        elif a_low and sel and (a_low in sel or sel in a_low):
             entry["away"] = float(prob)
 
     devigged: List[float] = []
-    target_is_home = t_low in h_low or h_low in t_low
+    target_is_draw = t_low in ("draw", "tie")
+    target_is_home = (not target_is_draw) and (t_low in h_low or h_low in t_low)
     for book, pair in by_book.items():
-        if "home" in pair and "away" in pair:
+        if "home" in pair and "away" in pair and "draw" in pair:
+            total = pair["home"] + pair["away"] + pair["draw"]
+            if total > 0:
+                if target_is_draw:
+                    devigged.append(_clamp_prob(pair["draw"] / total))
+                elif target_is_home:
+                    devigged.append(_clamp_prob(pair["home"] / total))
+                else:
+                    devigged.append(_clamp_prob(pair["away"] / total))
+        elif "home" in pair and "away" in pair and not target_is_draw:
             p_home, p_away = devig_multiplicative(pair["home"], pair["away"])
             devigged.append(p_home if target_is_home else p_away)
 

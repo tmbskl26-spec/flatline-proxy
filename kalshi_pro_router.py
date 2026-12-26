@@ -157,7 +157,7 @@ def _series_to_sport(ticker: str) -> str | None:
 
 
 _ODDS_API_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
-_ODDS_API_BUDGET: dict[str, Any] = {"day": "", "used": 0, "remaining": None}
+_ODDS_API_BUDGET: dict[str, Any] = {"day": "", "used": 0, "soccer_used": 0, "remaining": None}
 
 
 def _odds_api_sport_key(ticker: str, sport: str) -> str | None:
@@ -197,10 +197,15 @@ async def _fetch_odds_api_fallback(client: httpx.AsyncClient, sport_key: str) ->
     if cached and (now - cached[0]) < ttl:
         return cached[1]
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    soccer_cap = int(os.getenv("ODDS_API_SOCCER_DAILY_BUDGET", "4"))
+    is_soccer = sport_key.startswith("soccer_")
     if _ODDS_API_BUDGET["day"] != today:
         _ODDS_API_BUDGET["day"] = today
         _ODDS_API_BUDGET["used"] = 0
+        _ODDS_API_BUDGET["soccer_used"] = 0
     if _ODDS_API_BUDGET["used"] >= daily_cap:
+        return cached[1] if cached else []
+    if is_soccer and _ODDS_API_BUDGET["soccer_used"] >= soccer_cap:
         return cached[1] if cached else []
     try:
         r = await client.get(
@@ -212,6 +217,8 @@ async def _fetch_odds_api_fallback(client: httpx.AsyncClient, sport_key: str) ->
         if rem is not None:
             _ODDS_API_BUDGET["remaining"] = int(float(rem))
         _ODDS_API_BUDGET["used"] += 1
+        if is_soccer:
+            _ODDS_API_BUDGET["soccer_used"] += 1
         if r.status_code != 200:
             return cached[1] if cached else []
         rows: list[dict[str, Any]] = []
@@ -258,7 +265,7 @@ async def mm_pro_research_preview(
     sharp_weight: float = Query(0.70, ge=0.0, le=1.0, description="Blend weight on devigged sharp consensus"),
     trials: int = Query(5000, ge=500, le=20000, description="Monte Carlo simulation trials"),
     only_allowed: bool = Query(True, description="Only evaluate tickers passing mm_guards"),
-    limit: int = Query(15, ge=1, le=50),
+    limit: int = Query(40, ge=1, le=100),
 ) -> dict[str, Any]:
     """Read-only, paper-only Monte Carlo + exact sharp-book devig + team injury + outdoor weather."""
     import os
@@ -283,8 +290,6 @@ async def mm_pro_research_preview(
 
     async with httpx.AsyncClient(timeout=4.5) as client:
         for tk in sorted(seen):
-            if len(rows) >= limit:
-                break
             snap = _STREAM_STATE.snapshot(tk, now_ts=now)
             if only_allowed and not snap.get("allowed_for_mm"):
                 continue
@@ -316,7 +321,7 @@ async def mm_pro_research_preview(
             # Exact devigged sharp consensus when matchup resolves
             matched_sharp = None
             matched_via = "sharp_books"
-            if parsed["home_name"] and parsed["away_name"] and parsed["target_name"] and parsed["target_name"] != "Draw":
+            if parsed["home_name"] and parsed["away_name"] and parsed["target_name"]:
                 matched_sharp = sharp_consensus_from_odds(
                     sharp_cache[sharp_sport],
                     home_team=parsed["home_name"],
@@ -414,8 +419,9 @@ async def mm_pro_research_preview(
         "execution_mode": "paper_only",
         "sharp_weight": sharp_weight,
         "trials": trials,
-        "returned": len(rows),
+        "returned": min(len(rows), limit),
         "odds_api_used_today": _ODDS_API_BUDGET["used"],
+        "odds_api_soccer_used_today": _ODDS_API_BUDGET["soccer_used"],
         "odds_api_remaining": _ODDS_API_BUDGET["remaining"],
-        "rows": rows,
+        "rows": rows[:limit],
     }

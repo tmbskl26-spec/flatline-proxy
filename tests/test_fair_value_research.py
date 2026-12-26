@@ -79,5 +79,19 @@ class TestFairValueResearch(unittest.TestCase):
         self.assertEqual(count_team_kill_switches(ks, "Draw"), 0)
 
 
+    def test_three_way_soccer_and_accent_matching(self):
+        rows = [
+            {"sportsbook": "fanduel", "market_type": "h2h", "home_team": "Atlético Madrid", "away_team": "Rayo Vallecano", "selection": "Atlético Madrid", "odds_probability": 0.60},
+            {"sportsbook": "fanduel", "market_type": "h2h", "home_team": "Atlético Madrid", "away_team": "Rayo Vallecano", "selection": "Rayo Vallecano", "odds_probability": 0.20},
+            {"sportsbook": "fanduel", "market_type": "h2h", "home_team": "Atlético Madrid", "away_team": "Rayo Vallecano", "selection": "Draw", "odds_probability": 0.25},
+        ]
+        res_home = sharp_consensus_from_odds(rows, home_team="Atletico Madrid", away_team="Rayo Vallecano", target_team="Atletico Madrid")
+        res_draw = sharp_consensus_from_odds(rows, home_team="Atletico Madrid", away_team="Rayo Vallecano", target_team="Draw")
+        self.assertIsNotNone(res_home)
+        self.assertIsNotNone(res_draw)
+        self.assertAlmostEqual(res_home["sharp_prob"], 0.60 / 1.05, places=4)
+        self.assertAlmostEqual(res_draw["sharp_prob"], 0.25 / 1.05, places=4)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -151,7 +151,7 @@ class KalshiProStreamState:
         dq = self._prune_trades(ticker, now)
         flow = compute_taker_skew_from_trades(list(dq), lookback_sec=self.lookback_sec, now_ts=now)
         mins = tinfo.get("minutes_to_expiry")
-        allowed, reason = passes_mm_screener_gate(ticker, mid_c, mins, flow["yes_taker_pct"])
+        allowed, reason = passes_mm_screener_gate(ticker, mid_c, mins, flow["yes_taker_pct"], taker_5m_usd=flow["taker_5m_usd"])
 
         return {
             "ticker": ticker,

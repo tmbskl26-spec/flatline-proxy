@@ -29,6 +29,8 @@ def passes_mm_screener_gate(
     max_price_cents: float = 90.0,
     min_minutes_to_expiry: float = 5.0,
     max_taker_skew_pct: float = 80.0,
+    taker_5m_usd: float | None = None,
+    min_skew_volume_usd: float = 50.0,
 ) -> tuple[bool, str | None]:
     """Return (allowed, reject_reason) using Kalshi Pro screener guardrails."""
     t = (ticker or "").upper()
@@ -38,7 +40,8 @@ def passes_mm_screener_gate(
         return False, f"tail_price_{mid_cents:.2f}c"
     if minutes_to_expiry is not None and minutes_to_expiry < min_minutes_to_expiry:
         return False, f"near_expiry_{minutes_to_expiry:.1f}m"
-    if yes_taker_pct is not None and (
+    has_vol = taker_5m_usd is None or float(taker_5m_usd) >= float(min_skew_volume_usd)
+    if has_vol and yes_taker_pct is not None and (
         yes_taker_pct > max_taker_skew_pct or yes_taker_pct < (100.0 - max_taker_skew_pct)
     ):
         return False, f"taker_skew_{yes_taker_pct:.1f}%"

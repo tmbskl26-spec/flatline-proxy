@@ -25,7 +25,8 @@ class TestMmGuards(unittest.TestCase):
         )
         self.assertFalse(passes_mm_screener_gate("KXNCAAFGAME-26DEC24WYOTULN-WYO", 98.0, 120.0)[0])
         self.assertFalse(passes_mm_screener_gate("KXBTC15M-26DEC241815-15", 91.2, 4.0)[0])
-        self.assertFalse(passes_mm_screener_gate("KXNEAR15M-26DEC241730-30", 49.0, 14.0, yes_taker_pct=94.0)[0])
+        self.assertFalse(passes_mm_screener_gate("KXNEAR15M-26DEC241730-30", 49.0, 14.0, yes_taker_pct=94.0, taker_5m_usd=100.0)[0])
+        self.assertTrue(passes_mm_screener_gate("KXNEAR15M-26DEC241730-30", 49.0, 14.0, yes_taker_pct=100.0, taker_5m_usd=20.0)[0])
         self.assertEqual(
             passes_mm_screener_gate("KXBTC15M-26DEC241730-30", 44.0, 14.0, yes_taker_pct=68.0),
             (True, None),
